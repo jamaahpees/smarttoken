@@ -38,6 +38,15 @@ function Board({ routes, onEvent, onOpen }) {
     }
     await onEvent(r.id, kind, evidence)
   }
+  if (routes.length === 0) {
+    return (
+      <div className="empty-hero">
+        <img src="/brand/empty-board.png" alt="" />
+        <h2>No routes yet</h2>
+        <p className="muted">Create your first route or run <code>smarttoken init</code> to seed examples.</p>
+      </div>
+    )
+  }
   return (
     <div className="board">
       {COLUMNS.map((col) => {
@@ -489,6 +498,16 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
   const statuses = ['all', 'draft', 'testing', 'verified', 'stale', 'archived', 'path']
   const edgeKinds = ['all', 'similar_to', 'derived_from', 'merged_into']
 
+  if (!graph.nodes.length) {
+    return (
+      <div className="empty-hero">
+        <img src="/brand/empty-universe.png" alt="" />
+        <h2>Your memory universe is empty</h2>
+        <p className="muted">Create routes and verify them. Similar routes connect automatically; compaction turns clusters into knowledge paths.</p>
+      </div>
+    )
+  }
+
   return (
     <div className="universe">
       <div className="universe-bar">
@@ -593,7 +612,7 @@ export default function App() {
   return (
     <div className="app">
       <header>
-        <div className="brand">SmartToken <span>route memory</span></div>
+        <div className="brand"><img src="/brand/logo.png" alt="" className="brand-logo" />SmartToken <span>route memory</span></div>
         <nav>
           {['board', 'routes', 'recall', 'compact', 'universe'].map((t) => (
             <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>

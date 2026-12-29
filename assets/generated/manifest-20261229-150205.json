@@ -1,0 +1,31 @@
+{
+  "createdAt": "2026-12-29T07:02:23.181Z",
+  "request": "SmartToken app icon: abstract glowing neural route network forming a single elegant path between nodes, emerald verified nodes, violet knowledge path, dark navy background, minimal, geometric, crisp, no text, centered, flat vector-like app icon",
+  "domain": "gambar",
+  "asset_category": "app_ui",
+  "project": "SmartToken",
+  "asset_type": "app_icon",
+  "model": "nb/nanobanana-pro",
+  "prompt": "dark navy void with subtle radial glow, abstract neural route network forming one glowing path, connected nodes lighting up along a single route, clean minimal dark background, centered composition, details: emerald green verified nodes, violet path edges, slate draft nodes, soft glow, geometric precision, rounded square app icon, lighting: soft neon rim lighting, camera: front view, centered, square, style: modern minimal tech logo, vector-like, high contrast, quality: ultra sharp, crisp edges, 4k. Avoid: text, letters, watermark, photorealistic clutter, busy background, low contrast, blurry.",
+  "negative_prompt": "text, letters, watermark, photorealistic clutter, busy background, low contrast, blurry",
+  "width": 1024,
+  "height": 1024,
+  "batch_count": 1,
+  "layout": "single",
+  "rows": null,
+  "cols": null,
+  "output_mode": "whole",
+  "format": "original",
+  "output_dir": "D:\\coding\\SmartToken\\assets\\generated",
+  "folder_url": "file:///D:/coding/SmartToken/assets/generated/",
+  "files": [
+    {
+      "path": "D:\\coding\\SmartToken\\assets\\generated\\smarttoken_app-icon_20261229-150205_01.png",
+      "url": "file:///D:/coding/SmartToken/assets/generated/smarttoken_app-icon_20261229-150205_01.png",
+      "bytes": 786666,
+      "width": 1024,
+      "height": 1024,
+      "mime": "image/png"
+    }
+  ]
+}

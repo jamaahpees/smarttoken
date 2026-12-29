@@ -1,3 +1,5 @@
+![SmartToken — route memory for coding agents](assets/brand/og-banner.png)
+
 # SmartToken
 
 **Local route memory for coding agents.** The more you code, the smarter it gets — verified routes are remembered, reused, scored, and compacted into efficient knowledge paths.
@@ -99,6 +101,10 @@ Details: [docs/integrations/acs.md](docs/integrations/acs.md), [ADR 0002](docs/a
 Similarity uses deterministic hashed embeddings + lexical overlap. `fastembed` was evaluated but its ONNX runtime has no prebuilt binary for this environment's `x86_64-pc-windows-gnullvm` toolchain; `embed_text()` in `crates/core/src/embedding.rs` is the single swap point for an ONNX/Model2Vec model later.
 
 An optional Tauri v2 shell lives in `desktop/` (not required; the web GUI is fully functional).
+
+## Brand assets
+
+Logo, empty-state illustrations, and the social preview were generated with the NanoBanana image MCP (`nb/nanobanana-pro` / `nb/nanobanana-flash`). Sources and provenance: `assets/generated/`, `assets/brand/manifest.json`. Assets are static; there is no runtime image generation.
 
 ## License
 

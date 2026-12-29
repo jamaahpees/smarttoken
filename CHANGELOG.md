@@ -30,3 +30,4 @@ All notable changes to this project are documented here. Format based on Keep a 
 - Project-local Claude hooks via `smarttoken setup --hooks` (`.claude/settings.json`, merge + backup).
 - Static file handler rejects traversal paths; test added.
 - Dependabot ignores semver-major for npm and GitHub Actions (stability).
+- Brand assets generated with NanoBanana MCP: app logo/favicon, Tauri icon set (32/128/128@2x/ico), Board and Memory Universe empty states, OG banner; provenance manifest in `assets/brand/manifest.json`.

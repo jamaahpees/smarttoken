@@ -1,0 +1,41 @@
+{
+  "project": "SmartToken",
+  "generator": "NanoBanana-Image-Generator MCP (generate_asset)",
+  "generated_at": "2026-12-29T15:02:05+08:00",
+  "source_dir": "assets/generated",
+  "assets": [
+    {
+      "file": "assets/brand/logo.png",
+      "source": "assets/generated/smarttoken_app-icon_20261229-150205_01.png",
+      "model": "nb/nanobanana-pro",
+      "size": "1024x1024",
+      "use": "brand logo, favicon base, Tauri icon set"
+    },
+    {
+      "file": "web/public/brand/empty-universe.png",
+      "source": "assets/generated/smarttoken_empty-state-universe_20261229-150241_01.png",
+      "model": "nb/nanobanana-flash",
+      "size": "800x600",
+      "use": "Memory Universe empty state"
+    },
+    {
+      "file": "web/public/brand/empty-board.png",
+      "source": "assets/generated/smarttoken_empty-state-board_20261229-150241_01.png",
+      "model": "nb/nanobanana-flash",
+      "size": "800x600",
+      "use": "Board empty state"
+    },
+    {
+      "file": "assets/brand/og-banner.png",
+      "source": "assets/generated/smarttoken_og-banner_20261229-150241_01.png",
+      "model": "nb/nanobanana-pro",
+      "size": "1280x640",
+      "use": "social preview / README banner"
+    }
+  ],
+  "icons": {
+    "dir": "desktop/src-tauri/icons",
+    "files": ["32x32.png", "128x128.png", "128x128@2x.png", "icon.ico", "icon.png"]
+  },
+  "notes": "Static brand assets only. No runtime image generation; no API keys stored."
+}
