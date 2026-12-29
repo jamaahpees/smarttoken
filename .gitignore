@@ -9,6 +9,9 @@ web/dist/
 .smarttoken/cache/
 .smarttoken/clients/
 .smarttoken/mcp-clients.md
+.smarttoken/integrations/
+.smarttoken/backups/
+.mcp.json
 *.db
 *.db-wal
 *.db-shm

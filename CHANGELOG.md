@@ -25,3 +25,4 @@ All notable changes to this project are documented here. Format based on Keep a 
 - Mock-provider unit test for optional LLM compaction (validator + apply + archive event).
 - Optional Tauri v2 desktop shell scaffold under `desktop/`.
 - `embed_text()` swap point documented; fastembed/ONNX blocked on `x86_64-pc-windows-gnullvm` prebuilt availability.
+- ACS (Agnostic Config Suites) coexistence: `smarttoken acs preflight|install|sync|status|verify|uninstall` — merge-only config, backups, manifest with ACS/adapter version, idempotent sync after ACS updates, clean uninstall. Docs + ADR 0002.

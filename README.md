@@ -68,6 +68,20 @@ Rust core: axum + rusqlite + FTS5 + deterministic recall/score/compact
 - **Zero-LLM default** — retrieval, scoring, and compaction are deterministic. Optional high-IQ LLM compaction is user-triggered, never automatic.
 - **Evidence before trust** — `verified` requires evidence; agent proposes, engine validates, human decides.
 
+## ACS coexistence
+
+Works alongside [ACS (Agnostic Config Suites)](https://uikode.com/acs/) without migrating or touching ACS/9Router data:
+
+```bash
+smarttoken acs preflight    # read-only detection (ACS version, ports, target files)
+smarttoken acs install      # merge-only MCP entries + rules block + backups + manifest
+smarttoken acs status       # checks
+smarttoken acs sync         # idempotent re-apply after `acs update`
+smarttoken acs uninstall    # remove only SmartToken entries/markers
+```
+
+Details: [docs/integrations/acs.md](docs/integrations/acs.md), [ADR 0002](docs/adr/0002-acs-coexistence.md).
+
 ## Docs
 
 - [PRD](docs/PRD.md)

@@ -1,3 +1,4 @@
+mod acs;
 mod eval;
 mod llm;
 mod mcp;
@@ -316,7 +317,7 @@ fn cmd_doctor(root: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
 
 fn print_usage() {
     println!(
-        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup                        write MCP client guide + AGENTS.md rule block\n  doctor                       check install state\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  compact [--apply]            deterministic compaction estimate / apply\n  compact --model M --base-url URL --budget-tokens N [--apply]\n                               optional high-IQ LLM compaction (user-triggered)\n  eval [--file evals/golden.json]\n  hook session-start [--task T] [--persona P] [--json]\n  hook session-end --file payload.json | --sig T [--evidence E]\n  proxy [--port 4318] --upstream URL [--timeout-ms 50]\n  version\n\nGlobal: --root <repo>",
+        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup                        write MCP client guide + AGENTS.md rule block\n  doctor                       check install state\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  compact [--apply]            deterministic compaction estimate / apply\n  compact --model M --base-url URL --budget-tokens N [--apply]\n                               optional high-IQ LLM compaction (user-triggered)\n  eval [--file evals/golden.json]\n  hook session-start [--task T] [--persona P] [--json]\n  hook session-end --file payload.json | --sig T [--evidence E]\n  proxy [--port 4318] --upstream URL [--timeout-ms 50]\n  acs preflight|install|sync|status|verify|uninstall\n                               safe coexistence with ACS (Agnostic Config Suites)\n  version\n\nGlobal: --root <repo>",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -450,6 +451,20 @@ async fn main() {
                 }
                 other => eprintln!("unknown hook: {other}"),
             }
+            Ok(())
+        })(),
+        "acs" => (|| -> Result<(), Box<dyn std::error::Error>> {
+            let sub = rest.first().map(|s| s.as_str()).unwrap_or("status");
+            let out = match sub {
+                "preflight" => acs::preflight(&root)?,
+                "install" => acs::install(&root).map_err(std::io::Error::other)?,
+                "sync" => acs::sync(&root).map_err(std::io::Error::other)?,
+                "status" => acs::status(&root).map_err(std::io::Error::other)?,
+                "verify" => acs::verify(&root).map_err(std::io::Error::other)?,
+                "uninstall" => acs::uninstall(&root).map_err(std::io::Error::other)?,
+                other => return Err(format!("unknown acs subcommand: {other} (preflight|install|sync|status|verify|uninstall)").into()),
+            };
+            println!("{}", serde_json::to_string_pretty(&out)?);
             Ok(())
         })(),
         "proxy" => {
