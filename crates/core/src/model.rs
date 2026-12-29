@@ -93,6 +93,8 @@ pub struct GraphNode {
     pub score: f64,
     pub uses: u32,
     pub pinned: bool,
+    #[serde(default)]
+    pub ts: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

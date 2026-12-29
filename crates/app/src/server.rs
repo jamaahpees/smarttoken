@@ -295,6 +295,7 @@ async fn graph(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
             score,
             uses: ok + fail,
             pinned: r.pinned,
+            ts: r.updated_at.clone(),
         });
         if let Some(m) = &r.merged_into {
             edges.push(GraphEdge {
@@ -314,6 +315,7 @@ async fn graph(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
             score: 1.0,
             uses: p.route_ids.len() as u32,
             pinned: false,
+            ts: p.created_at.clone(),
         });
         for rid in &p.route_ids {
             edges.push(GraphEdge {
@@ -353,6 +355,30 @@ async fn graph(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
     Ok(Json(serde_json::to_value(g).map_err(internal)?))
 }
 
+fn safe_rel_path(rel: &str) -> bool {
+    if rel.contains('\\') || rel.contains('\0') || rel.starts_with('/') {
+        return false;
+    }
+    !rel.split('/').any(|seg| seg == ".." || seg == ".")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_rel_path;
+
+    #[test]
+    fn static_path_rejects_traversal() {
+        assert!(safe_rel_path("assets/app.js"));
+        assert!(safe_rel_path("index.html"));
+        assert!(safe_rel_path(""));
+        assert!(!safe_rel_path("../secret.txt"));
+        assert!(!safe_rel_path("assets/../../secret.txt"));
+        assert!(!safe_rel_path("..\\secret.txt"));
+        assert!(!safe_rel_path("/etc/passwd"));
+    }
+}
+
+#[allow(clippy::items_after_test_module)]
 async fn static_handler(State(st): State<AppState>, uri: Uri) -> Response {
     let path = uri.path();
     if path.starts_with("/api/") {
@@ -366,6 +392,9 @@ async fn static_handler(State(st): State<AppState>, uri: Uri) -> Response {
         store.root.join("web").join("dist")
     };
     let rel = path.trim_start_matches('/');
+    if !safe_rel_path(rel) {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
     let candidate = if rel.is_empty() {
         dist.join("index.html")
     } else {

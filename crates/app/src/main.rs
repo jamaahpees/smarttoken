@@ -149,7 +149,55 @@ fn cmd_init(root: &PathBuf, seed: bool) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
-fn cmd_setup(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+fn install_claude_project_hooks(
+    root: &std::path::Path,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let path = root.join(".claude").join("settings.json");
+    let mut doc: serde_json::Value = if path.is_file() {
+        serde_json::from_str(&fs::read_to_string(&path)?)?
+    } else {
+        serde_json::json!({})
+    };
+    let root_s = root.to_string_lossy().replace('\\', "/");
+    let start_cmd = format!("smarttoken --root \"{root_s}\" hook session-start --task \"$CLAUDE_PROJECT_DIR\" --budget 4000");
+    let end_cmd = format!(
+        "smarttoken --root \"{root_s}\" hook session-start --task \"session ended\" --budget 2000"
+    );
+    let hooks = doc
+        .as_object_mut()
+        .ok_or("settings.json root is not an object")?
+        .entry("hooks")
+        .or_insert_with(|| serde_json::json!({}));
+    let hmap = hooks.as_object_mut().ok_or("hooks is not an object")?;
+    let mut changed = false;
+    for (event, cmd) in [("SessionStart", start_cmd), ("Stop", end_cmd)] {
+        let arr = hmap.entry(event).or_insert_with(|| serde_json::json!([]));
+        let arr = arr.as_array_mut().ok_or("hook event is not an array")?;
+        let already = arr.iter().any(|v| {
+            v.to_string().contains("smarttoken") && v.to_string().contains("hook session-start")
+        });
+        if !already {
+            arr.push(serde_json::json!({ "hooks": [{ "type": "command", "command": cmd }] }));
+            changed = true;
+        }
+    }
+    if changed {
+        fs::create_dir_all(path.parent().unwrap())?;
+        if path.is_file() {
+            let backup_dir = root.join(".smarttoken").join("backups");
+            fs::create_dir_all(&backup_dir)?;
+            let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+            fs::copy(
+                &path,
+                backup_dir.join(format!("claude-settings-{stamp}.json")),
+            )?;
+        }
+        fs::write(&path, serde_json::to_string_pretty(&doc)?)?;
+    }
+    Ok(changed)
+}
+
+fn cmd_setup(root: &std::path::Path, with_hooks: bool) -> Result<(), Box<dyn std::error::Error>> {
     let base = root.join(".smarttoken");
     fs::create_dir_all(&base)?;
     let guide = r#"# Connect SmartToken to your agents
@@ -270,6 +318,17 @@ Then point the desktop client at `http://127.0.0.1:4317/api/v1` or use the stdio
     }
     println!("Wrote {}", base.join("mcp-clients.md").display());
     println!("AGENTS.md rule block present.");
+    if with_hooks {
+        let changed = install_claude_project_hooks(root)?;
+        println!(
+            "Claude project hooks: {}",
+            if changed {
+                "installed/updated"
+            } else {
+                "unchanged"
+            }
+        );
+    }
     Ok(())
 }
 
@@ -317,7 +376,7 @@ fn cmd_doctor(root: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
 
 fn print_usage() {
     println!(
-        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup                        write MCP client guide + AGENTS.md rule block\n  doctor                       check install state\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  compact [--apply]            deterministic compaction estimate / apply\n  compact --model M --base-url URL --budget-tokens N [--apply]\n                               optional high-IQ LLM compaction (user-triggered)\n  eval [--file evals/golden.json]\n  hook session-start [--task T] [--persona P] [--json]\n  hook session-end --file payload.json | --sig T [--evidence E]\n  proxy [--port 4318] --upstream URL [--timeout-ms 50]\n  acs preflight|install|sync|status|verify|uninstall\n                               safe coexistence with ACS (Agnostic Config Suites)\n  version\n\nGlobal: --root <repo>",
+        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup [--hooks]              write MCP client guide + AGENTS.md rule block (+ project Claude hooks)\n  doctor                       check install state\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  compact [--apply]            deterministic compaction estimate / apply\n  compact --model M --base-url URL --budget-tokens N [--apply]\n                               optional high-IQ LLM compaction (user-triggered)\n  eval [--file evals/golden.json]\n  hook session-start [--task T] [--persona P] [--json]\n  hook session-end --file payload.json | --sig T [--evidence E]\n  proxy [--port 4318] --upstream URL [--timeout-ms 50]\n  acs preflight|install|sync|status|verify|uninstall\n                               safe coexistence with ACS (Agnostic Config Suites)\n  version\n\nGlobal: --root <repo>",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -338,7 +397,7 @@ async fn main() {
             Ok(())
         }
         "init" => cmd_init(&root, !rest.iter().any(|a| a == "--no-seed")),
-        "setup" => cmd_setup(&root),
+        "setup" => cmd_setup(&root, rest.iter().any(|a| a == "--hooks")),
         "doctor" => cmd_doctor(&root),
         "compact" => (|| -> Result<(), Box<dyn std::error::Error>> {
             let store = Store::open(&root)?;

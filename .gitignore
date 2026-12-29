@@ -12,6 +12,7 @@ web/dist/
 .smarttoken/integrations/
 .smarttoken/backups/
 .mcp.json
+.claude/settings.json
 *.db
 *.db-wal
 *.db-shm

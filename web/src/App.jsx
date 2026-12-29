@@ -354,16 +354,72 @@ function CompactPanel({ onDone, onOpen }) {
   )
 }
 
-function Universe({ graph, onOpen }) {
+
+function PathPanel({ path, onClose, onOpenRoute }) {
+  if (!path) return null
+  return (
+    <div className="drawer">
+      <div className="drawer-head">
+        <strong>{path.id}</strong>
+        <button onClick={onClose}>close</button>
+      </div>
+      <div className="row"><Pill color="#a78bfa">knowledge path</Pill><span className="muted">v{path.version}</span></div>
+      <h2>{path.title}</h2>
+      <div className="meta-grid">
+        <div><label>task_type</label><span>{path.task_type}</span></div>
+        <div><label>stack</label><span>{path.stack.join(', ')}</span></div>
+      </div>
+      <label>routes</label>
+      <div className="events">
+        {path.route_ids.map((rid) => (
+          <div key={rid} className="event" onClick={() => onOpenRoute(rid)} style={{ cursor: 'pointer' }}>
+            <strong>{rid}</strong>
+          </div>
+        ))}
+      </div>
+      <label>body</label>
+      <pre className="body">{path.body}</pre>
+    </div>
+  )
+}
+
+function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
   const W = 1100, H = 640
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [edgeFilter, setEdgeFilter] = useState('all')
+  const [search, setSearch] = useState('')
+  const [windowDays, setWindowDays] = useState(0)
+  const [focusId, setFocusId] = useState(null)
+  const [view, setView] = useState({ scale: 1, tx: 0, ty: 0 })
+  const dragRef = useRef(null)
+
+  const cutoff = windowDays > 0 ? Date.now() - windowDays * 86400000 : null
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const keep = new Set()
+    const nodes = graph.nodes.filter((n) => {
+      if (statusFilter !== 'all' && n.status !== statusFilter) return false
+      if (q && !n.label.toLowerCase().includes(q) && !n.id.toLowerCase().includes(q)) return false
+      if (cutoff && n.ts) {
+        const t = Date.parse(n.ts)
+        if (!Number.isNaN(t) && t < cutoff) return false
+      }
+      keep.add(n.id)
+      return true
+    })
+    let edges = graph.edges.filter((e) => keep.has(e.source) && keep.has(e.target))
+    if (edgeFilter !== 'all') edges = edges.filter((e) => e.kind === edgeFilter)
+    return { nodes, edges }
+  }, [graph, statusFilter, edgeFilter, search, cutoff])
+
   const layout = useMemo(() => {
-    const nodes = graph.nodes.map((n, i) => ({
+    const nodes = visible.nodes.map((n, i) => ({
       ...n,
-      x: W / 2 + Math.cos((i / Math.max(1, graph.nodes.length)) * Math.PI * 2) * 220 + (i % 3) * 30,
-      y: H / 2 + Math.sin((i / Math.max(1, graph.nodes.length)) * Math.PI * 2) * 180 + (i % 5) * 20,
+      x: W / 2 + Math.cos((i / Math.max(1, visible.nodes.length)) * Math.PI * 2) * 220 + (i % 3) * 30,
+      y: H / 2 + Math.sin((i / Math.max(1, visible.nodes.length)) * Math.PI * 2) * 180 + (i % 5) * 20,
     }))
     const idx = new Map(nodes.map((n, i) => [n.id, i]))
-    const edges = graph.edges.filter((e) => idx.has(e.source) && idx.has(e.target)).map((e) => ({ ...e, a: idx.get(e.source), b: idx.get(e.target) }))
+    const edges = visible.edges.filter((e) => idx.has(e.source) && idx.has(e.target)).map((e) => ({ ...e, a: idx.get(e.source), b: idx.get(e.target) }))
     const k = Math.sqrt((W * H) / Math.max(1, nodes.length)) * 0.55
     let temp = 120
     for (let it = 0; it < 220; it++) {
@@ -371,16 +427,16 @@ function Universe({ graph, onOpen }) {
         let fx = 0, fy = 0
         for (let j = 0; j < nodes.length; j++) {
           if (i === j) continue
-          let dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y
-          let d = Math.max(12, Math.hypot(dx, dy))
+          const dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y
+          const d = Math.max(12, Math.hypot(dx, dy))
           fx += (dx / d) * ((k * k) / d)
           fy += (dy / d) * ((k * k) / d)
         }
         for (const e of edges) {
           if (e.a !== i && e.b !== i) continue
           const j = e.a === i ? e.b : e.a
-          let dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y
-          let d = Math.max(12, Math.hypot(dx, dy))
+          const dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y
+          const d = Math.max(12, Math.hypot(dx, dy))
           const strength = e.kind === 'derived_from' ? 0.25 : 0.08
           fx -= (dx / d) * d * strength
           fy -= (dy / d) * d * strength
@@ -394,33 +450,96 @@ function Universe({ graph, onOpen }) {
       temp *= 0.96
     }
     return { nodes, edges }
-  }, [graph])
+  }, [visible])
 
-  if (!graph.nodes.length) return <div className="empty">No memory yet. Create routes or run init --seed.</div>
+  const focusSet = useMemo(() => {
+    if (!focusId) return null
+    const adj = new Map()
+    for (const e of layout.edges) {
+      if (!adj.has(e.a)) adj.set(e.a, [])
+      if (!adj.has(e.b)) adj.set(e.b, [])
+      adj.get(e.a).push(e.b)
+      adj.get(e.b).push(e.a)
+    }
+    const start = layout.nodes.findIndex((n) => n.id === focusId)
+    if (start < 0) return null
+    const set = new Set([start])
+    let frontier = [start]
+    for (let hop = 0; hop < 2; hop++) {
+      const next = []
+      for (const cur of frontier) for (const nb of adj.get(cur) || []) if (!set.has(nb)) { set.add(nb); next.push(nb) }
+      frontier = next
+    }
+    return set
+  }, [focusId, layout])
+
+  const onWheel = (e) => {
+    e.preventDefault()
+    const factor = e.deltaY < 0 ? 1.12 : 0.89
+    setView((v) => ({ ...v, scale: Math.min(4, Math.max(0.35, v.scale * factor)) }))
+  }
+  const onMouseDown = (e) => { dragRef.current = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty } }
+  const onMouseMove = (e) => {
+    if (!dragRef.current) return
+    const d = dragRef.current
+    setView((v) => ({ ...v, tx: d.tx + (e.clientX - d.x), ty: d.ty + (e.clientY - d.y) }))
+  }
+  const stopDrag = () => { dragRef.current = null }
+
+  const statuses = ['all', 'draft', 'testing', 'verified', 'stale', 'archived', 'path']
+  const edgeKinds = ['all', 'similar_to', 'derived_from', 'merged_into']
+
   return (
     <div className="universe">
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
-        {layout.edges.map((e, i) => {
-          const a = layout.nodes[e.a], b = layout.nodes[e.b]
-          return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
-            stroke={e.kind === 'derived_from' ? '#a78bfa' : e.kind === 'merged_into' ? '#f59e0b' : '#334155'}
-            strokeWidth={e.kind === 'similar_to' ? 0.6 + e.weight * 2 : 1.4}
-            strokeDasharray={e.kind === 'merged_into' ? '4 4' : undefined} opacity={0.7} />
-        })}
-        {layout.nodes.map((n) => (
-          <g key={n.id} className="node" onClick={() => onOpen(n.id)}>
-            <circle cx={n.x} cy={n.y} r={n.kind === 'path' ? 13 : 7 + Math.min(9, n.uses * 1.5)} fill={COLORS[n.status] || '#64748b'} stroke={n.pinned ? '#fff' : 'transparent'} strokeWidth={2}>
-              {n.status === 'verified' && <animate attributeName="opacity" values="1;0.55;1" dur="3s" repeatCount="indefinite" />}
-            </circle>
-            <text x={n.x + 11} y={n.y + 4} fontSize="10" fill="#cbd5e1">{n.label.slice(0, 34)}</text>
+      <div className="universe-bar">
+        <input placeholder="search node..." value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          {statuses.map((s) => <option key={s} value={s}>{s === 'all' ? 'all status' : s}</option>)}
+        </select>
+        <select value={edgeFilter} onChange={(e) => setEdgeFilter(e.target.value)}>
+          {edgeKinds.map((k) => <option key={k} value={k}>{k === 'all' ? 'all edges' : k}</option>)}
+        </select>
+        <label className="slider">window: {windowDays === 0 ? 'all time' : `${windowDays}d`}
+          <input type="range" min="0" max="180" value={windowDays} onChange={(e) => setWindowDays(Number(e.target.value))} />
+        </label>
+        <button onClick={() => { setView({ scale: 1, tx: 0, ty: 0 }); setFocusId(null) }}>reset view</button>
+        {focusId && <button onClick={() => setFocusId(null)}>clear focus</button>}
+      </div>
+      {visible.nodes.length === 0 ? <div className="empty">No nodes match the filters.</div> : (
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" onWheel={onWheel} onMouseDown={onMouseDown} onMouseMove={onMouseMove} onMouseUp={stopDrag} onMouseLeave={stopDrag}>
+          <g transform={`translate(${view.tx} ${view.ty}) scale(${view.scale})`}>
+            {layout.edges.map((e, i) => {
+              const a = layout.nodes[e.a], b = layout.nodes[e.b]
+              const dim = focusSet && !(focusSet.has(e.a) && focusSet.has(e.b))
+              return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
+                stroke={e.kind === 'derived_from' ? '#a78bfa' : e.kind === 'merged_into' ? '#f59e0b' : '#334155'}
+                strokeWidth={e.kind === 'similar_to' ? 0.6 + e.weight * 2 : 1.4}
+                strokeDasharray={e.kind === 'merged_into' ? '4 4' : undefined} opacity={dim ? 0.12 : 0.7} />
+            })}
+            {layout.nodes.map((n) => {
+              const idx = layout.nodes.indexOf(n)
+              const dim = focusSet && !focusSet.has(idx)
+              return (
+                <g key={n.id} className="node" opacity={dim ? 0.18 : 1}
+                  onClick={(e) => { e.stopPropagation(); if (n.kind === 'path') onOpenPath(n.id); else onOpenRoute(n.id) }}
+                  onDoubleClick={(e) => { e.stopPropagation(); setFocusId(n.id) }}>
+                  <title>{n.label} — {n.status} — score {Number(n.score).toFixed(3)}</title>
+                  <circle cx={n.x} cy={n.y} r={n.kind === 'path' ? 13 : 7 + Math.min(9, n.uses * 1.5)} fill={COLORS[n.status] || '#64748b'} stroke={n.pinned ? '#fff' : focusId === n.id ? '#38bdf8' : 'transparent'} strokeWidth={2}>
+                    {n.status === 'verified' && <animate attributeName="opacity" values="1;0.55;1" dur="3s" repeatCount="indefinite" />}
+                  </circle>
+                  <text x={n.x + 11} y={n.y + 4} fontSize="10" fill="#cbd5e1">{n.label.slice(0, 34)}</text>
+                </g>
+              )
+            })}
           </g>
-        ))}
-      </svg>
+        </svg>
+      )}
       <div className="legend">
         {Object.entries(COLORS).map(([k, c]) => <span key={k}><i style={{ background: c }} />{k}</span>)}
         <span><i style={{ background: '#334155' }} />similar_to</span>
         <span><i style={{ background: '#a78bfa' }} />derived_from</span>
         <span><i style={{ background: '#f59e0b' }} />merged_into</span>
+        <span className="muted">click = detail · double-click = focus 2 hops · wheel = zoom · drag = pan</span>
       </div>
     </div>
   )
@@ -432,6 +551,8 @@ export default function App() {
   const [routes, setRoutes] = useState([])
   const [graph, setGraph] = useState({ nodes: [], edges: [] })
   const [openId, setOpenId] = useState(null)
+  const [paths, setPaths] = useState([])
+  const [openPathId, setOpenPathId] = useState(null)
   const [showNew, setShowNew] = useState(false)
   const [err, setErr] = useState('')
   const [q, setQ] = useState('')
@@ -449,10 +570,11 @@ export default function App() {
 
   const refresh = async () => {
     try {
-      const [st, rl, gr] = await Promise.all([api('/status'), api('/routes'), api('/graph')])
+      const [st, rl, gr, pl] = await Promise.all([api('/status'), api('/routes'), api('/graph'), api('/paths')])
       setStatus(st)
       setRoutes(rl.routes)
       setGraph(gr)
+      setPaths(pl.paths || [])
       setErr('')
     } catch (e) { setErr(e.message) }
   }
@@ -513,9 +635,10 @@ export default function App() {
         )}
         {tab === 'recall' && <RecallPanel onOpen={setOpenId} />}
         {tab === 'compact' && <CompactPanel onDone={refresh} onOpen={setOpenId} />}
-        {tab === 'universe' && <Universe graph={graph} onOpen={setOpenId} />}
+        {tab === 'universe' && <Universe graph={graph} paths={paths} onOpenRoute={(id) => { setOpenPathId(null); setOpenId(id) }} onOpenPath={setOpenPathId} />}
       </main>
       {openId && <RouteDrawer id={openId} onClose={() => setOpenId(null)} onEvent={onEvent} onSaved={refresh} />}
+      {openPathId && <PathPanel path={paths.find((p) => p.id === openPathId)} onClose={() => setOpenPathId(null)} onOpenRoute={(rid) => { setOpenPathId(null); setOpenId(rid) }} />}
       {showNew && <NewRoute onClose={() => setShowNew(false)} onCreated={refresh} />}
     </div>
   )
