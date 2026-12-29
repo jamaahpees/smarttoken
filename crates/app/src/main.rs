@@ -1,4 +1,7 @@
+mod eval;
+mod llm;
 mod mcp;
+mod proxy;
 mod seed;
 mod server;
 
@@ -188,6 +191,40 @@ Then point the desktop client at `http://127.0.0.1:4317/api/v1` or use the stdio
 `AGENTS.md` contains the short rule block. Run `smarttoken doctor` to verify.
 "#;
     fs::write(base.join("mcp-clients.md"), guide)?;
+    let clients = base.join("clients");
+    fs::create_dir_all(&clients)?;
+    let stdio_cfg = serde_json::json!({
+        "mcpServers": {
+            "smarttoken": {
+                "command": "smarttoken",
+                "args": ["mcp"],
+                "env": { "SMARTTOKEN_ROOT": root.to_string_lossy() }
+            }
+        }
+    });
+    fs::write(
+        clients.join("opencode.json"),
+        serde_json::to_string_pretty(&stdio_cfg)?,
+    )?;
+    fs::write(
+        clients.join("claude.json"),
+        serde_json::to_string_pretty(&stdio_cfg)?,
+    )?;
+    fs::write(
+        clients.join("desktop.json"),
+        serde_json::to_string_pretty(&stdio_cfg)?,
+    )?;
+    fs::write(
+        clients.join("codex.toml"),
+        format!(
+            "[mcp_servers.smarttoken]\ncommand = \"smarttoken\"\nargs = [\"mcp\"]\nenv = {{ SMARTTOKEN_ROOT = \"{}\" }}\n",
+            root.to_string_lossy().replace('\\', "\\\\")
+        ),
+    )?;
+    fs::write(
+        clients.join("antigravity.json"),
+        serde_json::to_string_pretty(&stdio_cfg)?,
+    )?;
     let agents_path = root.join("AGENTS.md");
     if !agents_path.exists() {
         fs::write(&agents_path, "# Agent rules\n")?;
@@ -247,7 +284,7 @@ fn cmd_doctor(root: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
 
 fn print_usage() {
     println!(
-        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup                        write MCP client guide + AGENTS.md rule block\n  doctor                       check install state\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  compact [--apply]            deterministic compaction estimate / apply\n  version\n\nGlobal: --root <repo>",
+        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup                        write MCP client guide + AGENTS.md rule block\n  doctor                       check install state\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  compact [--apply]            deterministic compaction estimate / apply\n  compact --model M --base-url URL --budget-tokens N [--apply]\n                               optional high-IQ LLM compaction (user-triggered)\n  eval [--file evals/golden.json]\n  hook session-start [--task T] [--persona P] [--json]\n  hook session-end --file payload.json | --sig T [--evidence E]\n  proxy [--port 4318] --upstream URL [--timeout-ms 50]\n  version\n\nGlobal: --root <repo>",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -272,7 +309,21 @@ async fn main() {
         "doctor" => cmd_doctor(&root),
         "compact" => (|| -> Result<(), Box<dyn std::error::Error>> {
             let store = Store::open(&root)?;
-            if rest.iter().any(|a| a == "--apply") {
+            let apply = rest.iter().any(|a| a == "--apply");
+            if let Some(model) = flag(&rest, "--model") {
+                let base_url = flag(&rest, "--base-url")
+                    .or_else(|| std::env::var("SMARTTOKEN_LLM_BASE_URL").ok())
+                    .unwrap_or_else(|| "https://api.openai.com/v1".into());
+                let key_env =
+                    flag(&rest, "--api-key-env").unwrap_or_else(|| "SMARTTOKEN_LLM_API_KEY".into());
+                let api_key = std::env::var(&key_env).unwrap_or_default();
+                let budget: usize = flag(&rest, "--budget-tokens")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(160000);
+                let res =
+                    llm::compact_with_llm(&store, &model, &base_url, &api_key, budget, apply)?;
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else if apply {
                 let res = store.compact_apply()?;
                 println!("{}", serde_json::to_string_pretty(&res)?);
             } else {
@@ -281,6 +332,110 @@ async fn main() {
             }
             Ok(())
         })(),
+        "eval" => (|| -> Result<(), Box<dyn std::error::Error>> {
+            let store = Store::open(&root)?;
+            let file = flag(&rest, "--file").unwrap_or_else(|| "evals/golden.json".into());
+            let path = if std::path::Path::new(&file).is_absolute() {
+                PathBuf::from(&file)
+            } else {
+                root.join(&file)
+            };
+            let text = fs::read_to_string(&path)?;
+            let cases: Vec<eval::GoldenCase> = serde_json::from_str(&text)?;
+            let report = eval::run_eval(&store, &cases).map_err(std::io::Error::other)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        })(),
+        "hook" => (|| -> Result<(), Box<dyn std::error::Error>> {
+            let store = Store::open(&root)?;
+            match rest.first().map(|s| s.as_str()).unwrap_or("session-start") {
+                "session-start" => {
+                    let task = flag(&rest, "--task").unwrap_or_default();
+                    let q = RecallQuery {
+                        query: task,
+                        persona: flag(&rest, "--persona"),
+                        scope: flag(&rest, "--scope"),
+                        budget_tokens: flag(&rest, "--budget").and_then(|v| v.parse().ok()),
+                        limit: flag(&rest, "--limit").and_then(|v| v.parse().ok()),
+                    };
+                    let res = store.recall(&q)?;
+                    if rest.iter().any(|a| a == "--json") {
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else {
+                        println!(
+                            "# SmartToken recall ({} tokens used / {})",
+                            res.tokens_used, res.budget_tokens
+                        );
+                        for h in &res.hits {
+                            println!(
+                                "\n## {} [{:.2}] {}\nverify: {}\n{}",
+                                h.route.problem_sig,
+                                h.score,
+                                h.route.id,
+                                h.route.verify_cmd,
+                                h.route.body.chars().take(800).collect::<String>()
+                            );
+                        }
+                    }
+                }
+                "session-end" => {
+                    let payload: RouteDraft = if let Some(f) = flag(&rest, "--file") {
+                        serde_json::from_str(&fs::read_to_string(&f)?)?
+                    } else {
+                        RouteDraft {
+                            problem_sig: flag(&rest, "--sig").unwrap_or_default(),
+                            task_type: flag(&rest, "--task-type").unwrap_or_default(),
+                            stack: flag(&rest, "--stack")
+                                .map(|s| {
+                                    s.split(',')
+                                        .map(|x| x.trim().to_string())
+                                        .filter(|x| !x.is_empty())
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
+                            tool_version: flag(&rest, "--tool-version").unwrap_or_default(),
+                            persona: flag(&rest, "--persona")
+                                .map(|s| {
+                                    s.split(',')
+                                        .map(|x| x.trim().to_string())
+                                        .filter(|x| !x.is_empty())
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
+                            scope: flag(&rest, "--scope").unwrap_or_default(),
+                            source: "hook".into(),
+                            verify_cmd: flag(&rest, "--verify").unwrap_or_default(),
+                            body: flag(&rest, "--body").unwrap_or_default(),
+                        }
+                    };
+                    let r = store.add_route(payload)?;
+                    if let Some(ev) = flag(&rest, "--evidence") {
+                        if !ev.trim().is_empty() {
+                            store.record_event(&r.id, "testing", None, &ev)?;
+                        }
+                    }
+                    println!("{}", serde_json::to_string_pretty(&r)?);
+                }
+                other => eprintln!("unknown hook: {other}"),
+            }
+            Ok(())
+        })(),
+        "proxy" => {
+            let res: Result<(), Box<dyn std::error::Error>> = async {
+                let store = Arc::new(Mutex::new(Store::open(&root)?));
+                let port: u16 = flag(&rest, "--port")
+                    .and_then(|p| p.parse().ok())
+                    .unwrap_or(4318);
+                let upstream =
+                    flag(&rest, "--upstream").unwrap_or_else(|| "http://127.0.0.1:8080".into());
+                let timeout_ms: u64 = flag(&rest, "--timeout-ms")
+                    .and_then(|p| p.parse().ok())
+                    .unwrap_or(50);
+                proxy::run_proxy(store, port, upstream, timeout_ms).await
+            }
+            .await;
+            res
+        }
         "route" => (|| -> Result<(), Box<dyn std::error::Error>> {
             let store = Store::open(&root)?;
             match rest.first().map(|s| s.as_str()).unwrap_or("list") {

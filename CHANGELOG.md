@@ -14,3 +14,10 @@ All notable changes to this project are documented here. Format based on Keep a 
 - MCP stdio tools: `recall_route`, `get_route`, `list_routes`, `save_route`, `report_outcome`, `compact_estimate`, `compact_apply`.
 - Starter pack, docs (PRD, techstack, codebase guide, Context7, glossary, threat model, ADR).
 - CI workflows, issue/PR templates, dependabot, security policy, MIT license.
+- Deterministic hashed local embeddings (128-dim) fused with lexical similarity.
+- HTTP MCP endpoint (`POST /mcp`), optional bearer token (`SMARTTOKEN_TOKEN`), CSP header.
+- Hooks: `hook session-start` (recall injection) and `hook session-end` (draft save).
+- Eval harness (`smarttoken eval`) + `evals/golden.json` (10 cases, pass rate 1.0 on seed).
+- Pre-routing proxy (`smarttoken proxy`) with in-process recall, timeout, fail-open, `x-smarttoken-routes` header.
+- Optional LLM compaction (`compact --model ...`) with validator, budget, dry-run default.
+- `setup` writes MCP client config snippets under `.smarttoken/clients/`.

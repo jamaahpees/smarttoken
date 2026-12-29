@@ -307,6 +307,7 @@ impl Store {
                version INTEGER, created_at TEXT, body TEXT
              );
              CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+             CREATE TABLE IF NOT EXISTS route_vec(route_id TEXT PRIMARY KEY, vec BLOB NOT NULL);
              CREATE VIRTUAL TABLE IF NOT EXISTS routes_fts USING fts5(id UNINDEXED, problem_sig, body, stack);",
         )?;
         let store = Store { root, conn };
@@ -354,7 +355,35 @@ impl Store {
             "INSERT INTO routes_fts(id, problem_sig, body, stack) VALUES(?1,?2,?3,?4)",
             params![r.id, r.problem_sig, r.body, r.stack.join(" ")],
         )?;
+        let vec = crate::embedding::embed(&format!(
+            "{} {} {} {} {}",
+            r.problem_sig,
+            r.task_type,
+            r.stack.join(" "),
+            r.persona.join(" "),
+            r.body
+        ));
+        self.conn.execute(
+            "INSERT INTO route_vec(route_id, vec) VALUES(?1, ?2)
+             ON CONFLICT(route_id) DO UPDATE SET vec=excluded.vec",
+            params![r.id, crate::embedding::to_bytes(&vec)],
+        )?;
         Ok(())
+    }
+
+    pub fn embeddings(&self) -> Result<std::collections::HashMap<String, Vec<f32>>, StoreError> {
+        let mut stmt = self.conn.prepare("SELECT route_id, vec FROM route_vec")?;
+        let rows = stmt.query_map([], |row| {
+            let id: String = row.get(0)?;
+            let blob: Vec<u8> = row.get(1)?;
+            Ok((id, crate::embedding::from_bytes(&blob)))
+        })?;
+        let mut out = std::collections::HashMap::new();
+        for r in rows {
+            let (id, v) = r?;
+            out.insert(id, v);
+        }
+        Ok(out)
     }
 
     pub fn save_route(&self, r: &Route) -> Result<Route, StoreError> {

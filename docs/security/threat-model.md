@@ -18,7 +18,7 @@ MVP posture: local, single-user, loopback only. No telemetry, no outbound networ
 | Path traversal / arbitrary file write | Files written only under `.smarttoken/routes` and `.smarttoken/paths` with generated IDs |
 | SQL injection | Prepared statements only (`rusqlite` params) |
 | XSS in GUI | React escapes by default; no `dangerouslySetInnerHTML`; CSP header planned |
-| Unauthorized local access | HTTP binds `127.0.0.1`; bearer token planned for HTTP API; MCP is stdio local |
+| Unauthorized local access | HTTP binds `127.0.0.1`; optional bearer token (`SMARTTOKEN_TOKEN`) enforced on `/api/*` and `/mcp`; MCP stdio local |
 | Compact patch abuse | Deterministic apply in MVP; LLM patches later must pass schema + invariant validator + dry-run + approval |
 | Supply chain | Cargo.lock / package-lock committed; `cargo audit`, `npm audit`, gitleaks in CI |
 | License contamination | MIT project; no AGPL code copied (see NOTICE) |
@@ -27,7 +27,8 @@ MVP posture: local, single-user, loopback only. No telemetry, no outbound networ
 
 - No encryption at rest (local disk trust assumed).
 - No multi-user authentication/authorization.
-- HTTP bearer token and CSP not yet implemented; bind is loopback-only.
+- Bearer token is opt-in via env; default local mode is loopback-only without auth. GUI does not yet send a token when one is set.
+- LLM compaction sends route content to the user-chosen provider only when explicitly invoked.
 - Token estimation is approximate (`chars / 4`), not a provider tokenizer.
 
 ## Release gate

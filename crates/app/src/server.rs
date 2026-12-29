@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use axum::extract::{Path as AxPath, Query, State};
+use axum::extract::{Path as AxPath, Query, Request, State};
 use axum::http::{header, StatusCode, Uri};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -49,8 +50,49 @@ pub fn router(state: AppState) -> Router {
         .with_state(state.clone());
     Router::new()
         .nest("/api/v1", api)
+        .route("/mcp", post(mcp_http))
+        .layer(middleware::from_fn(auth_middleware))
         .fallback(static_handler)
         .with_state(state)
+}
+
+async fn auth_middleware(req: Request, next: Next) -> Response {
+    let token = std::env::var("SMARTTOKEN_TOKEN").unwrap_or_default();
+    let path = req.uri().path().to_string();
+    let protected = path.starts_with("/api/") || path == "/mcp";
+    if !token.is_empty() && protected {
+        let ok = req
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v == format!("Bearer {token}"))
+            .unwrap_or(false);
+        if !ok {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "unauthorized" })),
+            )
+                .into_response();
+        }
+    }
+    next.run(req).await
+}
+
+async fn mcp_http(State(st): State<AppState>, Json(req): Json<Value>) -> Response {
+    let store = match st.lock() {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e.to_string() })),
+            )
+                .into_response()
+        }
+    };
+    match crate::mcp::dispatch(&store, &req) {
+        Some(v) => Json(v).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    }
 }
 
 async fn status(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
@@ -345,7 +387,16 @@ async fn static_handler(State(st): State<AppState>, uri: Uri) -> Response {
                 "png" => "image/png",
                 _ => "application/octet-stream",
             };
-            ([(header::CONTENT_TYPE, ct)], bytes).into_response()
+            let mut resp = ([(header::CONTENT_TYPE, ct)], bytes).into_response();
+            if ct.starts_with("text/html") {
+                resp.headers_mut().insert(
+                    header::CONTENT_SECURITY_POLICY,
+                    header::HeaderValue::from_static(
+                        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'",
+                    ),
+                );
+            }
+            resp
         }
         Err(_) => (
             StatusCode::NOT_FOUND,

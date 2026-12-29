@@ -4,6 +4,8 @@ web/node_modules/
 web/dist/
 .smarttoken/data/
 .smarttoken/cache/
+.smarttoken/clients/
+.smarttoken/mcp-clients.md
 *.db
 *.db-wal
 *.db-shm

@@ -8,11 +8,15 @@ crates/core/src/
   model.rs                  Route, Event, KnowledgePath, RecallHit, Graph structs
   store.rs                  SQLite schema, markdown frontmatter parse/write, events, secret scanner
   recall.rs                 tokenizer, similarity, score formula, budget packing
+  embedding.rs              deterministic hashed 128-dim embeddings + cosine
   compact.rs                deterministic estimate/apply (clusters, stale drafts, paths)
 crates/app/src/
-  main.rs                   CLI commands (init, setup, doctor, serve, mcp, route, compact)
-  server.rs                 axum HTTP API + static GUI handler + graph builder
-  mcp.rs                    MCP stdio JSON-RPC server and tool dispatch
+  main.rs                   CLI commands (init, setup, doctor, serve, mcp, route, compact, eval, hook, proxy)
+  server.rs                 axum HTTP API + /mcp + auth/CSP + static GUI + graph builder
+  mcp.rs                    MCP JSON-RPC dispatch (stdio + HTTP) and tools
+  eval.rs                   golden-set evaluation harness
+  llm.rs                    optional high-IQ LLM compaction with validator
+  proxy.rs                  pre-routing reverse proxy with in-process recall
   seed.rs                   10 sample routes for first-run demo
 web/                        React + Vite GUI (Board, Routes, Recall, Compact, Universe)
 starter/                    starter pack copied into new repos

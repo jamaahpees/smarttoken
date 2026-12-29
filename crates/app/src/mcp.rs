@@ -166,6 +166,46 @@ fn call_tool(store: &Store, name: &str, args: &Value) -> Result<Value, String> {
     }
 }
 
+pub fn dispatch(store: &Store, req: &Value) -> Option<Value> {
+    let id = req.get("id").cloned();
+    let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    let params = req.get("params").cloned().unwrap_or(json!({}));
+    if method == "notifications/initialized" || id.is_none() {
+        return None;
+    }
+    let id = id.unwrap();
+    let resp = match method {
+        "initialize" => json!({
+            "jsonrpc": "2.0", "id": id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "smarttoken", "version": env!("CARGO_PKG_VERSION") }
+            }
+        }),
+        "tools/list" => json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tool_defs() } }),
+        "tools/call" => {
+            let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            match call_tool(store, name, &args) {
+                Ok(v) => json!({
+                    "jsonrpc": "2.0", "id": id,
+                    "result": { "content": [{ "type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default() }] }
+                }),
+                Err(e) => json!({
+                    "jsonrpc": "2.0", "id": id,
+                    "result": { "isError": true, "content": [{ "type": "text", "text": e }] }
+                }),
+            }
+        }
+        "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+        _ => {
+            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("method not found: {method}") } })
+        }
+    };
+    Some(resp)
+}
+
 pub fn run_mcp(store: Arc<Mutex<Store>>) -> io::Result<()> {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
@@ -182,55 +222,19 @@ pub fn run_mcp(store: Arc<Mutex<Store>>) -> io::Result<()> {
             Ok(v) => v,
             Err(_) => continue,
         };
-        let id = req.get("id").cloned();
-        let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
-        let params = req.get("params").cloned().unwrap_or(json!({}));
-        if method == "notifications/initialized" || id.is_none() {
-            continue;
-        }
-        let id = id.unwrap();
-        let resp = match method {
-            "initialize" => json!({
-                "jsonrpc": "2.0", "id": id,
-                "result": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": { "tools": {} },
-                    "serverInfo": { "name": "smarttoken", "version": env!("CARGO_PKG_VERSION") }
-                }
-            }),
-            "tools/list" => {
-                json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tool_defs() } })
-            }
-            "tools/call" => {
-                let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                let store = match store.lock() {
-                    Ok(s) => s,
-                    Err(e) => {
-                        let resp = json!({"jsonrpc":"2.0","id":id,"result":{"isError":true,"content":[{"type":"text","text":format!("store lock error: {e}")}]}});
-                        let _ = writeln!(stdout, "{}", resp);
-                        let _ = stdout.flush();
-                        continue;
-                    }
-                };
-                match call_tool(&store, name, &args) {
-                    Ok(v) => json!({
-                        "jsonrpc": "2.0", "id": id,
-                        "result": { "content": [{ "type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default() }] }
-                    }),
-                    Err(e) => json!({
-                        "jsonrpc": "2.0", "id": id,
-                        "result": { "isError": true, "content": [{ "type": "text", "text": e }] }
-                    }),
-                }
-            }
-            "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
-            _ => {
-                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("method not found: {method}") } })
+        let store = match store.lock() {
+            Ok(s) => s,
+            Err(e) => {
+                let resp = json!({"jsonrpc":"2.0","id":req.get("id").cloned().unwrap_or(json!(null)),"result":{"isError":true,"content":[{"type":"text","text":format!("store lock error: {e}")}]}});
+                let _ = writeln!(stdout, "{}", resp);
+                let _ = stdout.flush();
+                continue;
             }
         };
-        let _ = writeln!(stdout, "{}", resp);
-        let _ = stdout.flush();
+        if let Some(resp) = dispatch(&store, &req) {
+            let _ = writeln!(stdout, "{}", resp);
+            let _ = stdout.flush();
+        }
     }
     Ok(())
 }

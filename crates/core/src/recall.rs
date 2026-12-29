@@ -123,6 +123,8 @@ pub fn score_route(store: &Store, r: &Route, sim: f64) -> Result<(f64, f64, f64)
 impl Store {
     pub fn recall(&self, q: &RecallQuery) -> Result<RecallResult, StoreError> {
         let query_tokens = tokenize(&q.query);
+        let qvec = crate::embedding::embed(&q.query);
+        let embeddings = self.embeddings()?;
         let budget = q.budget_tokens.unwrap_or(16000).max(200);
         let limit = q.limit.unwrap_or(20).max(1);
         let mut hits: Vec<RecallHit> = vec![];
@@ -140,12 +142,21 @@ impl Store {
                     continue;
                 }
             }
-            let (sim, matched) = similarity(&query_tokens, &r);
-            if !q.query.trim().is_empty() && sim <= 0.0 {
+            let (lex, matched) = similarity(&query_tokens, &r);
+            let cos = embeddings
+                .get(&r.id)
+                .map(|v| crate::embedding::cosine(&qvec, v).max(0.0))
+                .unwrap_or(0.0);
+            let empty_query = q.query.trim().is_empty();
+            let sim = if empty_query {
+                1.0
+            } else {
+                (0.75 * lex + 0.25 * cos).min(1.0)
+            };
+            if !empty_query && sim <= 0.02 && matched.is_empty() {
                 continue;
             }
-            let (score, success, fresh) =
-                score_route(self, &r, if q.query.trim().is_empty() { 1.0 } else { sim })?;
+            let (score, success, fresh) = score_route(self, &r, sim)?;
             let tokens = token_estimate(&route_text(&r));
             let mut route = r.clone();
             route.score = score;

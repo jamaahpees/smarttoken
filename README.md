@@ -12,7 +12,11 @@ SmartToken does not train models and does not call an LLM. It stores what actual
 - **Deterministic compaction** — merge verified duplicates into knowledge paths (`paths/*.md`), archive stale drafts. Reversible, no hard delete.
 - **Kanban board** — drag cards between statuses; every move is an audited event. Verification requires non-empty evidence.
 - **Memory Universe** — force-directed graph of routes, paths, similarity, and merge lineage.
-- **MCP server** — stdio tools for OpenCode, Claude Code, Codex, Antigravity, Cursor, Gemini CLI and desktop clients.
+- **MCP server** — stdio and HTTP (`POST /mcp`) tools for OpenCode, Claude Code, Codex, Antigravity, Cursor, Gemini CLI and desktop clients.
+- **Hooks** — `hook session-start` injects recalled routes; `hook session-end` saves a draft from session payload.
+- **Eval harness** — `smarttoken eval` measures recall pass rate, precision@k, token usage, evidence loss on a golden set.
+- **Pre-routing proxy** — `smarttoken proxy --upstream URL` recalls in-process (50ms budget, fail-open) before forwarding.
+- **Optional LLM compaction** — `compact --model ... --budget-tokens ...` user-triggered, validator-gated, dry-run by default.
 - **Single binary** — Rust core + embedded HTTP API + local web GUI.
 
 ## Quickstart
@@ -36,8 +40,15 @@ smarttoken route find "cors preflight" --budget 2000
 smarttoken route feedback <id> verify --evidence "curl exit 0, HTTP 204"
 smarttoken compact               # estimate (no LLM)
 smarttoken compact --apply       # apply deterministic compaction
+smarttoken eval                  # golden-set evaluation report
+smarttoken hook session-start --task "cors preflight" --budget 2000
+smarttoken hook session-end --file payload.json
 smarttoken mcp                   # MCP stdio server
+smarttoken proxy --port 4318 --upstream http://127.0.0.1:8080
 ```
+
+Optional HTTP auth: set `SMARTTOKEN_TOKEN`; API and `/mcp` then require `Authorization: Bearer <token>`.
+Optional LLM compaction (off by default): `SMARTTOKEN_LLM_API_KEY=... smarttoken compact --model <m> --base-url <url> --budget-tokens 160000 [--apply]`.
 
 Use `--root <repo>` to target another repository.
 
@@ -69,7 +80,7 @@ Rust core: axum + rusqlite + FTS5 + deterministic recall/score/compact
 
 ## Status
 
-`v0.1.0` — early MVP. Zero-LLM core is functional. Embedding-based similarity (`fastembed`), HTTP MCP transport, hooks capture, proxy pre-routing, and eval harness are planned next (see PRD milestones).
+`v0.1.0` — MVP complete. Zero-LLM core, GUI, MCP stdio + HTTP, hooks, eval harness, pre-routing proxy, optional LLM compaction are functional. Similarity uses deterministic hashed embeddings + lexical overlap; `fastembed`/`sqlite-vec` can replace the embedding function without schema change. Tauri shell remains optional.
 
 ## License
 

@@ -1,0 +1,12 @@
+[
+  {"query": "cors preflight express", "persona": "coder", "expect_any": ["cors", "preflight"]},
+  {"query": "sqlite database is locked", "persona": "debugger", "expect_any": ["database is locked", "sqlite"]},
+  {"query": "vite env variable undefined client", "persona": "coder", "expect_any": ["vite", "env"]},
+  {"query": "merge conflict package-lock", "persona": "ops", "expect_any": ["lock", "conflict"]},
+  {"query": "cargo build slow rebuild", "persona": "coder", "expect_any": ["cargo", "build"]},
+  {"query": "mcp stdio initialize timeout", "persona": "coder", "expect_any": ["mcp", "initialize"]},
+  {"query": "recall token budget context full", "persona": "coder", "expect_any": ["budget", "context"]},
+  {"query": "memory poisoning route without evidence", "persona": "security", "expect_any": ["poisoning", "evidence"]},
+  {"query": "stale route library version upgrade", "persona": "migrator", "expect_any": ["stale", "version"]},
+  {"query": "recall query language mismatch", "persona": "coder", "expect_any": ["recall", "embedding"]}
+]

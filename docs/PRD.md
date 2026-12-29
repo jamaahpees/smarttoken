@@ -94,5 +94,6 @@ Measured by `smarttoken eval` (planned): recall precision@k on golden tasks, reu
 - **M1** Core Rust: schema, markdown store, recall, score, deterministic compact, tests. ✅ (lexical similarity)
 - **M2** GUI: Board, Routes, Recall playground, Compact wizard, Memory Universe. ✅
 - **M3** MCP stdio + multi-client setup. ✅
-- **M4** Embeddings (`fastembed`), eval harness, hooks capture.
-- **M5** Proxy pre-routing, HTTP MCP, Tauri shell (optional).
+- **M4** Eval harness, hooks capture, HTTP MCP, auth token + CSP, optional LLM compaction. ✅
+- **M5** Proxy pre-routing. ✅ (`smarttoken proxy`, fail-open, 50ms budget)
+- **M6** `fastembed`/`sqlite-vec` embedding swap, Tauri shell (optional).

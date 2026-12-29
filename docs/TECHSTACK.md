@@ -10,8 +10,9 @@
 | Serialize | `serde`, `serde_json` | |
 | Time | `chrono` | RFC3339 timestamps |
 | Vector search (planned) | `sqlite-vec` | vec0 KNN in same DB file |
-| Embeddings (planned) | `fastembed` | local ONNX, no external service |
-| MCP | minimal JSON-RPC stdio in `crates/app/src/mcp.rs` | wire-compatible with MCP 2024-11-05; `rmcp` optional later |
+| Embeddings (current) | deterministic hashed 128-dim vectors in `crates/core/src/embedding.rs` | zero deps; stored as BLOB in `route_vec`; `fastembed` swap planned |
+| HTTP client | `ureq` | proxy forwarding + optional LLM compaction |
+| MCP | minimal JSON-RPC in `crates/app/src/mcp.rs` | stdio + `POST /mcp`; wire-compatible with MCP 2024-11-05 |
 
 ## Data
 
