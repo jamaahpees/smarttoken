@@ -225,6 +225,38 @@ Then point the desktop client at `http://127.0.0.1:4317/api/v1` or use the stdio
         clients.join("antigravity.json"),
         serde_json::to_string_pretty(&stdio_cfg)?,
     )?;
+    let hooks = clients.join("hooks");
+    fs::create_dir_all(&hooks)?;
+    let root_str = root.to_string_lossy().replace('\\', "/");
+    fs::write(
+        hooks.join("claude-settings.hooks.json"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "hooks": {
+                "SessionStart": [{"hooks": [{"type": "command", "command": format!("smarttoken --root \"{root_str}\" hook session-start --task \"$CLAUDE_PROJECT_DIR\"")}]}],
+                "Stop": [{"hooks": [{"type": "command", "command": format!("smarttoken --root \"{root_str}\" hook session-start --task \"session ended\" --budget 2000")}]}]
+            }
+        }))?,
+    )?;
+    fs::write(
+        hooks.join("session-start.sh"),
+        format!("#!/usr/bin/env sh\n# Inject recalled routes at session start\nsmarttoken --root \"{root_str}\" hook session-start --task \"${{1:-$PWD}}\" --budget \"${{SMARTTOKEN_BUDGET:-4000}}\"\n"),
+    )?;
+    fs::write(
+        hooks.join("session-start.ps1"),
+        format!("param([string]$Task = (Get-Location).Path)\nsmarttoken --root \"{root_str}\" hook session-start --task $Task --budget 4000\n"),
+    )?;
+    fs::write(
+        hooks.join("session-end.sh"),
+        format!("#!/usr/bin/env sh\n# Save a draft route from a session payload file: $1\nsmarttoken --root \"{root_str}\" hook session-end --file \"$1\"\n"),
+    )?;
+    fs::write(
+        hooks.join("session-end.ps1"),
+        format!("param([Parameter(Mandatory=$true)][string]$File)\nsmarttoken --root \"{root_str}\" hook session-end --file $File\n"),
+    )?;
+    fs::write(
+        hooks.join("README.md"),
+        "# SmartToken lifecycle hooks\n\n- `session-start.*` prints recalled routes for the current task; inject into the agent session context.\n- `session-end.*` saves a draft route from a JSON payload (`RouteDraft` fields + optional `evidence`).\n- `claude-settings.hooks.json` is a ready-to-merge snippet for Claude Code settings (`~/.claude/settings.json`).\n- OpenCode/Codex/Antigravity: wire the scripts as plugin/tool hooks where supported, or rely on the AGENTS.md rule + MCP tools.\n- Hooks are opt-in; `setup` only writes these files under `.smarttoken/clients/hooks/`.\n",
+    )?;
     let agents_path = root.join("AGENTS.md");
     if !agents_path.exists() {
         fs::write(&agents_path, "# Agent rules\n")?;

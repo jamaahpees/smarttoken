@@ -355,7 +355,7 @@ impl Store {
             "INSERT INTO routes_fts(id, problem_sig, body, stack) VALUES(?1,?2,?3,?4)",
             params![r.id, r.problem_sig, r.body, r.stack.join(" ")],
         )?;
-        let vec = crate::embedding::embed(&format!(
+        let vec = crate::embedding::embed_text(&format!(
             "{} {} {} {} {}",
             r.problem_sig,
             r.task_type,

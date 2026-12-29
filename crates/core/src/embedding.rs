@@ -42,6 +42,12 @@ pub fn embed(text: &str) -> Vec<f32> {
     v
 }
 
+/// Embedding entry point used by store/recall.
+/// Single swap point: replace with an ONNX/Model2Vec implementation without schema changes.
+pub fn embed_text(text: &str) -> Vec<f32> {
+    embed(text)
+}
+
 pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
     if a.len() != b.len() || a.is_empty() {
         return 0.0;

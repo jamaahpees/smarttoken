@@ -18,7 +18,9 @@ crates/app/src/
   llm.rs                    optional high-IQ LLM compaction with validator
   proxy.rs                  pre-routing reverse proxy with in-process recall
   seed.rs                   10 sample routes for first-run demo
-web/                        React + Vite GUI (Board, Routes, Recall, Compact, Universe)
+web/                        React + Vite GUI (Board, Routes, Recall, Compact, Universe, token setting)
+desktop/                    Optional Tauri v2 shell (excluded from cargo workspace)
+evals/golden.json           golden evaluation set (10 cases)
 starter/                    starter pack copied into new repos
 docs/                       PRD, techstack, guide, Context7, glossary, ADR, threat model
 .smarttoken/                this repo's own route memory (created by `smarttoken init`)

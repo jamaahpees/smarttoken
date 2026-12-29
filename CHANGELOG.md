@@ -20,4 +20,8 @@ All notable changes to this project are documented here. Format based on Keep a 
 - Eval harness (`smarttoken eval`) + `evals/golden.json` (10 cases, pass rate 1.0 on seed).
 - Pre-routing proxy (`smarttoken proxy`) with in-process recall, timeout, fail-open, `x-smarttoken-routes` header.
 - Optional LLM compaction (`compact --model ...`) with validator, budget, dry-run default.
-- `setup` writes MCP client config snippets under `.smarttoken/clients/`.
+- `setup` writes MCP client config snippets under `.smarttoken/clients/` and lifecycle hook scripts/snippets under `.smarttoken/clients/hooks/`.
+- GUI token setting (localStorage → `Authorization: Bearer`).
+- Mock-provider unit test for optional LLM compaction (validator + apply + archive event).
+- Optional Tauri v2 desktop shell scaffold under `desktop/`.
+- `embed_text()` swap point documented; fastembed/ONNX blocked on `x86_64-pc-windows-gnullvm` prebuilt availability.

@@ -202,3 +202,109 @@ pub fn compact_with_llm(
         "paths_created": applied_paths.len(),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smarttoken_core::RouteDraft;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn mock_provider(content: &str) -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = json!({
+            "choices": [{ "message": { "content": content } }]
+        })
+        .to_string();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut data: Vec<u8> = Vec::new();
+                let mut buf = [0u8; 8192];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            data.extend_from_slice(&buf[..n]);
+                            if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                                let head = String::from_utf8_lossy(&data[..pos]).to_lowercase();
+                                let cl = head
+                                    .lines()
+                                    .find_map(|l| l.strip_prefix("content-length:"))
+                                    .and_then(|v| v.trim().parse::<usize>().ok())
+                                    .unwrap_or(0);
+                                if data.len() >= pos + 4 + cl {
+                                    break;
+                                }
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        (format!("http://127.0.0.1:{port}/v1"), handle)
+    }
+
+    #[test]
+    fn llm_compact_validates_and_applies_patch() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("smarttoken-llm-{nanos}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let store = Store::open(&root).unwrap();
+        let mk = |sig: &str| RouteDraft {
+            problem_sig: sig.into(),
+            task_type: "bugfix".into(),
+            stack: vec!["node".into(), "express".into()],
+            tool_version: String::new(),
+            persona: vec!["coder".into()],
+            scope: "project".into(),
+            source: "test".into(),
+            verify_cmd: "curl -i -X OPTIONS localhost".into(),
+            body: "## Langkah\n1. cors()\n".into(),
+        };
+        let a = store.add_route(mk("CORS fails in Express")).unwrap();
+        let b = store
+            .add_route(mk("CORS preflight fails in Express"))
+            .unwrap();
+        store
+            .record_event(&a.id, "verify", None, "curl 204")
+            .unwrap();
+        store
+            .record_event(&b.id, "verify", None, "curl 204")
+            .unwrap();
+
+        let patch = json!({
+            "canonical_id": a.id,
+            "merged_from": [a.id, b.id],
+            "archive": [b.id],
+            "title": "Fix CORS in Express",
+            "steps": ["app.use(cors()) before routes"],
+            "gotchas": ["preflight must be answered by middleware"],
+            "verify_cmd": ["curl -i -X OPTIONS localhost"],
+            "confidence": 0.9,
+            "conflict": false,
+            "reason": "same fix"
+        });
+        let (base_url, handle) = mock_provider(&patch.to_string());
+        let out = compact_with_llm(&store, "mock-high", &base_url, "", 160000, true).unwrap();
+        handle.join().unwrap();
+        assert_eq!(out["paths_created"], 1);
+        let archived = store.get_route(&b.id).unwrap().unwrap();
+        assert_eq!(archived.status, "archived");
+        assert_eq!(archived.merged_into.as_deref(), Some(a.id.as_str()));
+        let events = store.events_for(&b.id).unwrap();
+        assert!(events.iter().any(|e| e.kind == "archive"));
+    }
+}

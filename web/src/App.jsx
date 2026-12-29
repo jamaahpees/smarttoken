@@ -6,8 +6,11 @@ const PERSONAS = ['coder', 'debugger', 'reviewer', 'planner', 'architect', 'test
 const COLORS = { draft: '#94a3b8', testing: '#fbbf24', verified: '#34d399', stale: '#f87171', archived: '#475569', path: '#a78bfa' }
 
 async function api(path, opts) {
+  const headers = { 'Content-Type': 'application/json' }
+  const token = localStorage.getItem('smarttoken_token')
+  if (token) headers.Authorization = `Bearer ${token}`
   const res = await fetch(API + path, {
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     ...opts,
   })
   const data = await res.json().catch(() => ({}))
@@ -432,6 +435,17 @@ export default function App() {
   const [showNew, setShowNew] = useState(false)
   const [err, setErr] = useState('')
   const [q, setQ] = useState('')
+  const [hasToken, setHasToken] = useState(!!localStorage.getItem('smarttoken_token'))
+
+  const setToken = () => {
+    const cur = localStorage.getItem('smarttoken_token') || ''
+    const next = window.prompt('API bearer token (empty to clear):', cur)
+    if (next === null) return
+    if (next.trim()) localStorage.setItem('smarttoken_token', next.trim())
+    else localStorage.removeItem('smarttoken_token')
+    setHasToken(!!next.trim())
+    refresh()
+  }
 
   const refresh = async () => {
     try {
@@ -465,6 +479,7 @@ export default function App() {
         </nav>
         <div className="head-right">
           {status && <span className="muted">{status.root}</span>}
+          <button onClick={setToken} title="Set API bearer token">{hasToken ? 'token ✓' : 'token'}</button>
           <button className="primary" onClick={() => setShowNew(true)}>+ route</button>
         </div>
       </header>

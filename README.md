@@ -47,7 +47,7 @@ smarttoken mcp                   # MCP stdio server
 smarttoken proxy --port 4318 --upstream http://127.0.0.1:8080
 ```
 
-Optional HTTP auth: set `SMARTTOKEN_TOKEN`; API and `/mcp` then require `Authorization: Bearer <token>`.
+Optional HTTP auth: set `SMARTTOKEN_TOKEN`; API and `/mcp` then require `Authorization: Bearer <token>`. In the GUI click `token` in the header to store it in `localStorage`.
 Optional LLM compaction (off by default): `SMARTTOKEN_LLM_API_KEY=... smarttoken compact --model <m> --base-url <url> --budget-tokens 160000 [--apply]`.
 
 Use `--root <repo>` to target another repository.
@@ -80,7 +80,11 @@ Rust core: axum + rusqlite + FTS5 + deterministic recall/score/compact
 
 ## Status
 
-`v0.1.0` — MVP complete. Zero-LLM core, GUI, MCP stdio + HTTP, hooks, eval harness, pre-routing proxy, optional LLM compaction are functional. Similarity uses deterministic hashed embeddings + lexical overlap; `fastembed`/`sqlite-vec` can replace the embedding function without schema change. Tauri shell remains optional.
+`v0.1.0` — MVP complete. Zero-LLM core, GUI (with bearer-token support), MCP stdio + HTTP, hooks + setup snippets, eval harness, pre-routing proxy, optional LLM compaction (validated with mock provider test) are functional.
+
+Similarity uses deterministic hashed embeddings + lexical overlap. `fastembed` was evaluated but its ONNX runtime has no prebuilt binary for this environment's `x86_64-pc-windows-gnullvm` toolchain; `embed_text()` in `crates/core/src/embedding.rs` is the single swap point for an ONNX/Model2Vec model later.
+
+An optional Tauri v2 shell lives in `desktop/` (not required; the web GUI is fully functional).
 
 ## License
 

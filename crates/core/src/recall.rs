@@ -123,7 +123,7 @@ pub fn score_route(store: &Store, r: &Route, sim: f64) -> Result<(f64, f64, f64)
 impl Store {
     pub fn recall(&self, q: &RecallQuery) -> Result<RecallResult, StoreError> {
         let query_tokens = tokenize(&q.query);
-        let qvec = crate::embedding::embed(&q.query);
+        let qvec = crate::embedding::embed_text(&q.query);
         let embeddings = self.embeddings()?;
         let budget = q.budget_tokens.unwrap_or(16000).max(200);
         let limit = q.limit.unwrap_or(20).max(1);
