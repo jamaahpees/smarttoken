@@ -1,0 +1,16 @@
+SmartToken
+Copyright (c) 2026 SmartToken contributors
+License: MIT
+
+Design patterns adapted (no code copied) from:
+
+- ai-memory (https://github.com/akitaonrails/ai-memory) — MIT License.
+  Concepts: markdown wiki as source of truth, derived SQLite index, zero-LLM default,
+  opt-in compaction, MCP/HTTP server in one binary.
+- omni-graph (https://github.com/Rekabytes-Enterprise/omni-graph) — MIT License.
+  Concepts: typed local memory records (fix/lesson/decision), graph explorer, explicit
+  scopes (global/project/task).
+- mindsift (https://github.com/mindsift-app/mindsift) — AGPL-3.0.
+  UX patterns only (Kanban board, single binary + SQLite). No code copied.
+
+No AGPL-licensed code is included in this repository.

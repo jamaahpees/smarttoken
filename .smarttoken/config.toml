@@ -1,0 +1,17 @@
+# SmartToken project config
+project = "smarttoken"
+
+[recall]
+default_budget_tokens = 16000
+max_budget_fraction = 0.10
+
+[models.compactor]
+# Optional. Engine never calls an LLM unless you run compact --model
+provider = "openai-compatible"
+model = ""
+context_window = 200000
+reserve_output = 16000
+safety_margin = 0.10
+
+[personas]
+active = ["coder", "debugger", "reviewer"]

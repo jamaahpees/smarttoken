@@ -1,0 +1,11 @@
+target/
+node_modules/
+web/node_modules/
+web/dist/
+.smarttoken/data/
+.smarttoken/cache/
+*.db
+*.db-wal
+*.db-shm
+.env
+.DS_Store
