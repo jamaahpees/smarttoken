@@ -20,6 +20,19 @@ pub struct Route {
     pub body: String,
     #[serde(default)]
     pub score: f64,
+    #[serde(default = "default_confidence")]
+    pub confidence: f64,
+}
+
+fn default_confidence() -> f64 {
+    0.5
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RouteStats {
+    pub ok: u32,
+    pub fail: u32,
+    pub last_success_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

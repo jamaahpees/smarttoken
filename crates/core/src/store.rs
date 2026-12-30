@@ -5,7 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::model::{Event, KnowledgePath, Route, RouteDraft};
+use crate::embedding::{EMBED_DIMS, EMBED_MODEL_ID};
+use crate::hash::sha256_hex;
+use crate::model::{Event, KnowledgePath, Route, RouteDraft, RouteStats};
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -128,7 +130,7 @@ fn route_to_markdown(r: &Route) -> String {
     let persona = r.persona.join(", ");
     let merged_from = r.merged_from.join(", ");
     format!(
-        "---\nid: {}\nproblem_sig: {}\ntask_type: {}\nstack: [{}]\ntool_version: {}\npersona: [{}]\nscope: {}\nsource: {}\nstatus: {}\nverify_cmd: {}\nmerged_from: [{}]\nmerged_into: {}\npinned: {}\ncreated_at: {}\nupdated_at: {}\n---\n\n{}\n",
+        "---\nid: {}\nproblem_sig: {}\ntask_type: {}\nstack: [{}]\ntool_version: {}\npersona: [{}]\nscope: {}\nsource: {}\nstatus: {}\nverify_cmd: {}\nmerged_from: [{}]\nmerged_into: {}\npinned: {}\nconfidence: {:.4}\ncreated_at: {}\nupdated_at: {}\n---\n\n{}\n",
         r.id,
         quote(&sanitize_single_line(&r.problem_sig)),
         sanitize_single_line(&r.task_type),
@@ -142,6 +144,7 @@ fn route_to_markdown(r: &Route) -> String {
         merged_from,
         r.merged_into.clone().unwrap_or_default(),
         r.pinned,
+        r.confidence.clamp(0.0, 1.0),
         r.created_at,
         r.updated_at,
         r.body
@@ -219,6 +222,12 @@ fn parse_route_markdown(text: &str) -> Option<Route> {
             }
         },
         pinned: parse_bool(&get("pinned")),
+        confidence: get("confidence")
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 1.0))
+            .unwrap_or(0.5),
         created_at: get("created_at"),
         updated_at: get("updated_at"),
         body,
@@ -281,6 +290,19 @@ fn parse_path_markdown(text: &str) -> Option<KnowledgePath> {
     })
 }
 
+fn ensure_column(conn: &Connection, table: &str, column: &str, decl: &str) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(());
+        }
+    }
+    conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))?;
+    Ok(())
+}
+
 impl Store {
     pub fn open(repo_root: impl AsRef<Path>) -> Result<Self, StoreError> {
         let root = repo_root.as_ref().to_path_buf();
@@ -292,10 +314,16 @@ impl Store {
         let conn = Connection::open(base.join("data").join("smarttoken.db"))?;
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
+             PRAGMA synchronous=NORMAL;
+             PRAGMA busy_timeout=5000;
+             PRAGMA temp_store=MEMORY;
+             PRAGMA cache_size=-8000;
+             PRAGMA mmap_size=268435456;
              CREATE TABLE IF NOT EXISTS routes(
                id TEXT PRIMARY KEY, problem_sig TEXT NOT NULL, task_type TEXT, stack TEXT,
                tool_version TEXT, persona TEXT, scope TEXT, source TEXT, status TEXT,
                verify_cmd TEXT, merged_from TEXT, merged_into TEXT, pinned INTEGER,
+               confidence REAL NOT NULL DEFAULT 0.5,
                created_at TEXT, updated_at TEXT, body TEXT
              );
              CREATE TABLE IF NOT EXISTS route_events(
@@ -307,7 +335,13 @@ impl Store {
                version INTEGER, created_at TEXT, body TEXT
              );
              CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
-             CREATE TABLE IF NOT EXISTS route_vec(route_id TEXT PRIMARY KEY, vec BLOB NOT NULL);
+             CREATE TABLE IF NOT EXISTS route_vec(
+               route_id TEXT PRIMARY KEY,
+               vec BLOB NOT NULL,
+               content_hash TEXT,
+               embed_model TEXT,
+               embed_dims INTEGER
+             );
              CREATE TABLE IF NOT EXISTS recall_log(
                id INTEGER PRIMARY KEY AUTOINCREMENT,
                query TEXT NOT NULL,
@@ -318,10 +352,46 @@ impl Store {
                candidates INTEGER NOT NULL,
                baseline_tokens INTEGER NOT NULL,
                latency_us INTEGER NOT NULL,
+               prefilter_candidates INTEGER,
+               top_route TEXT,
+               cache_hit INTEGER NOT NULL DEFAULT 0,
                created_at TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS eval_run(
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               ran_at TEXT NOT NULL,
+               cases INTEGER NOT NULL,
+               passed INTEGER NOT NULL,
+               pass_rate REAL NOT NULL,
+               mean_precision_at_k REAL NOT NULL,
+               mean_recall_at_k REAL NOT NULL,
+               mrr REAL NOT NULL,
+               pass_at_k REAL NOT NULL,
+               pass_pow_k REAL NOT NULL,
+               latency_p50_ms REAL NOT NULL,
+               latency_p95_ms REAL NOT NULL,
+               gate_passed INTEGER NOT NULL DEFAULT 1
+             );
              CREATE INDEX IF NOT EXISTS idx_recall_log_created ON recall_log(created_at);
+             CREATE INDEX IF NOT EXISTS idx_route_events_route_kind_created
+               ON route_events(route_id, kind, created_at);
+             CREATE INDEX IF NOT EXISTS idx_routes_status_updated
+               ON routes(status, updated_at DESC);
+             CREATE INDEX IF NOT EXISTS idx_routes_updated ON routes(updated_at DESC);
              CREATE VIRTUAL TABLE IF NOT EXISTS routes_fts USING fts5(id UNINDEXED, problem_sig, body, stack);",
+        )?;
+        // Forward migrations for databases created by older versions.
+        ensure_column(&conn, "routes", "confidence", "REAL NOT NULL DEFAULT 0.5")?;
+        ensure_column(&conn, "route_vec", "content_hash", "TEXT")?;
+        ensure_column(&conn, "route_vec", "embed_model", "TEXT")?;
+        ensure_column(&conn, "route_vec", "embed_dims", "INTEGER")?;
+        ensure_column(&conn, "recall_log", "prefilter_candidates", "INTEGER")?;
+        ensure_column(&conn, "recall_log", "top_route", "TEXT")?;
+        ensure_column(
+            &conn,
+            "recall_log",
+            "cache_hit",
+            "INTEGER NOT NULL DEFAULT 0",
         )?;
         let store = Store { root, conn };
         store.rebuild_from_disk()?;
@@ -348,38 +418,79 @@ impl Store {
         Ok(())
     }
 
-    fn upsert_route(&self, r: &Route) -> Result<(), StoreError> {
-        self.conn.execute(
-            "INSERT INTO routes(id,problem_sig,task_type,stack,tool_version,persona,scope,source,status,verify_cmd,merged_from,merged_into,pinned,created_at,updated_at,body)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
-             ON CONFLICT(id) DO UPDATE SET problem_sig=excluded.problem_sig, task_type=excluded.task_type, stack=excluded.stack,
-               tool_version=excluded.tool_version, persona=excluded.persona, scope=excluded.scope, source=excluded.source,
-               status=excluded.status, verify_cmd=excluded.verify_cmd, merged_from=excluded.merged_from,
-               merged_into=excluded.merged_into, pinned=excluded.pinned, updated_at=excluded.updated_at, body=excluded.body",
-            params![
-                r.id, r.problem_sig, r.task_type, r.stack.join(","), r.tool_version, r.persona.join(","),
-                r.scope, r.source, r.status, r.verify_cmd, r.merged_from.join(","), r.merged_into,
-                if r.pinned { 1 } else { 0 }, r.created_at, r.updated_at, r.body
-            ],
-        )?;
-        self.conn
-            .execute("DELETE FROM routes_fts WHERE id = ?1", params![r.id])?;
-        self.conn.execute(
-            "INSERT INTO routes_fts(id, problem_sig, body, stack) VALUES(?1,?2,?3,?4)",
-            params![r.id, r.problem_sig, r.body, r.stack.join(" ")],
-        )?;
-        let vec = crate::embedding::embed_text(&format!(
+    /// FTS row payload. Includes non-body metadata so lexical prefilter covers
+    /// the same fields as `route_text` (minus body/stack stored separately).
+    fn fts_problem_text(r: &Route) -> String {
+        format!(
+            "{} {} {} {}",
+            r.problem_sig,
+            r.task_type,
+            r.persona.join(" "),
+            r.tool_version
+        )
+    }
+
+    fn embed_route_text(r: &Route) -> String {
+        format!(
             "{} {} {} {} {}",
             r.problem_sig,
             r.task_type,
             r.stack.join(" "),
             r.persona.join(" "),
             r.body
-        ));
+        )
+    }
+
+    fn upsert_route(&self, r: &Route) -> Result<(), StoreError> {
+        self.upsert_route_content(r, None)
+    }
+
+    /// Upsert route metadata, FTS row, vector, content hash and embedding model.
+    /// `markdown_override` lets disk rebuild hash the exact file bytes it read.
+    fn upsert_route_content(
+        &self,
+        r: &Route,
+        markdown_override: Option<&str>,
+    ) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO route_vec(route_id, vec) VALUES(?1, ?2)
-             ON CONFLICT(route_id) DO UPDATE SET vec=excluded.vec",
-            params![r.id, crate::embedding::to_bytes(&vec)],
+            "INSERT INTO routes(id,problem_sig,task_type,stack,tool_version,persona,scope,source,status,verify_cmd,merged_from,merged_into,pinned,confidence,created_at,updated_at,body)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+             ON CONFLICT(id) DO UPDATE SET problem_sig=excluded.problem_sig, task_type=excluded.task_type, stack=excluded.stack,
+               tool_version=excluded.tool_version, persona=excluded.persona, scope=excluded.scope, source=excluded.source,
+               status=excluded.status, verify_cmd=excluded.verify_cmd, merged_from=excluded.merged_from,
+               merged_into=excluded.merged_into, pinned=excluded.pinned, confidence=excluded.confidence,
+               updated_at=excluded.updated_at, body=excluded.body",
+            params![
+                r.id, r.problem_sig, r.task_type, r.stack.join(","), r.tool_version, r.persona.join(","),
+                r.scope, r.source, r.status, r.verify_cmd, r.merged_from.join(","), r.merged_into,
+                if r.pinned { 1 } else { 0 }, r.confidence.clamp(0.0, 1.0),
+                r.created_at, r.updated_at, r.body
+            ],
+        )?;
+        self.conn
+            .execute("DELETE FROM routes_fts WHERE id = ?1", params![r.id])?;
+        self.conn.execute(
+            "INSERT INTO routes_fts(id, problem_sig, body, stack) VALUES(?1,?2,?3,?4)",
+            params![r.id, Self::fts_problem_text(r), r.body, r.stack.join(" ")],
+        )?;
+        let vec = crate::embedding::embed_text(&Self::embed_route_text(r));
+        let markdown = markdown_override
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| route_to_markdown(r));
+        let content_hash = sha256_hex(markdown.as_bytes());
+        self.conn.execute(
+            "INSERT INTO route_vec(route_id, vec, content_hash, embed_model, embed_dims)
+             VALUES(?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(route_id) DO UPDATE SET vec=excluded.vec,
+               content_hash=excluded.content_hash, embed_model=excluded.embed_model,
+               embed_dims=excluded.embed_dims",
+            params![
+                r.id,
+                crate::embedding::to_bytes(&vec),
+                content_hash,
+                EMBED_MODEL_ID,
+                EMBED_DIMS
+            ],
         )?;
         Ok(())
     }
@@ -453,6 +564,7 @@ impl Store {
                 d.body
             },
             score: 0.0,
+            confidence: 0.5,
         };
         self.save_route(&route)
     }
@@ -491,23 +603,92 @@ impl Store {
             updated_at: row.get(14)?,
             body: row.get(15)?,
             score: 0.0,
+            confidence: row
+                .get::<_, Option<f64>>(16)?
+                .filter(|v| v.is_finite())
+                .map(|v| v.clamp(0.0, 1.0))
+                .unwrap_or(0.5),
         })
     }
 
+    const ROUTE_COLUMNS: &'static str = "id,problem_sig,task_type,stack,tool_version,persona,scope,source,status,verify_cmd,merged_from,merged_into,pinned,created_at,updated_at,body,confidence";
+
     pub fn get_route(&self, id: &str) -> Result<Option<Route>, StoreError> {
-        let mut stmt = self.conn.prepare("SELECT id,problem_sig,task_type,stack,tool_version,persona,scope,source,status,verify_cmd,merged_from,merged_into,pinned,created_at,updated_at,body FROM routes WHERE id=?1")?;
+        let sql = format!("SELECT {} FROM routes WHERE id=?1", Self::ROUTE_COLUMNS);
+        let mut stmt = self.conn.prepare(&sql)?;
         let r = stmt.query_row(params![id], Self::row_to_route).optional()?;
         Ok(r)
     }
 
     pub fn list_routes(&self) -> Result<Vec<Route>, StoreError> {
-        let mut stmt = self.conn.prepare("SELECT id,problem_sig,task_type,stack,tool_version,persona,scope,source,status,verify_cmd,merged_from,merged_into,pinned,created_at,updated_at,body FROM routes ORDER BY updated_at DESC")?;
+        let sql = format!(
+            "SELECT {} FROM routes ORDER BY updated_at DESC",
+            Self::ROUTE_COLUMNS
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([], Self::row_to_route)?;
         let mut out = vec![];
         for r in rows {
             out.push(r?);
         }
         Ok(out)
+    }
+
+    /// Load only the routes whose ids are given, in chunks to stay under
+    /// SQLite's bound-parameter limit.
+    pub fn routes_by_ids(&self, ids: &[String]) -> Result<Vec<Route>, StoreError> {
+        let mut out = vec![];
+        for chunk in ids.chunks(400) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT {} FROM routes WHERE id IN ({placeholders})",
+                Self::ROUTE_COLUMNS
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows =
+                stmt.query_map(rusqlite::params_from_iter(chunk.iter()), Self::row_to_route)?;
+            for r in rows {
+                out.push(r?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Token baseline across active routes computed inside SQLite so recall
+    /// does not have to load every route body when a prefilter is active.
+    pub fn baseline_tokens(&self) -> Result<usize, StoreError> {
+        let total: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(
+                (length(COALESCE(problem_sig,'')) + length(COALESCE(task_type,''))
+                 + length(COALESCE(stack,'')) + length(COALESCE(persona,''))
+                 + length(COALESCE(tool_version,'')) + length(COALESCE(body,'')) + 5) / 4 + 16
+             ), 0)
+             FROM routes WHERE COALESCE(status,'') != 'archived'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(total.max(0) as usize)
+    }
+
+    /// Whether a disk file can skip re-embedding: content hash and embedding
+    /// model/dimensions both match what is already stored.
+    fn route_is_current(&self, route_id: &str, content_hash: &str) -> Result<bool, StoreError> {
+        let stored: Option<(Option<String>, Option<String>, Option<i64>)> = self
+            .conn
+            .query_row(
+                "SELECT content_hash, embed_model, embed_dims FROM route_vec WHERE route_id=?1",
+                params![route_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        Ok(matches!(
+            stored,
+            Some((Some(h), Some(m), Some(d)))
+                if h == content_hash && m == EMBED_MODEL_ID && d == EMBED_DIMS
+        ))
     }
 
     pub fn rebuild_from_disk(&self) -> Result<usize, StoreError> {
@@ -528,7 +709,11 @@ impl Store {
                 if let Ok(text) = fs::read_to_string(&p) {
                     if let Some(r) = parse_route_markdown(&text) {
                         if !r.id.is_empty() {
-                            self.upsert_route(&r)?;
+                            let hash = sha256_hex(text.as_bytes());
+                            if self.route_is_current(&r.id, &hash)? {
+                                continue;
+                            }
+                            self.upsert_route_content(&r, Some(&text))?;
                             count += 1;
                         }
                     }
@@ -553,6 +738,44 @@ impl Store {
         let mut out = vec![];
         for r in rows {
             out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// One aggregate query for ok/fail counts and the latest success timestamp
+    /// per route, replacing the per-candidate N+1 queries in recall.
+    pub fn outcome_stats(
+        &self,
+    ) -> Result<std::collections::HashMap<String, RouteStats>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT e.route_id,
+                    SUM(CASE WHEN e.kind IN ('verify','verified','ok') THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN e.kind IN ('fail','failed') THEN 1 ELSE 0 END),
+                    (SELECT e2.created_at FROM route_events e2
+                      WHERE e2.route_id = e.route_id
+                        AND e2.kind IN ('verify','verified','ok')
+                      ORDER BY e2.id DESC LIMIT 1)
+             FROM route_events e
+             GROUP BY e.route_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let id: String = row.get(0)?;
+            let ok: i64 = row.get(1)?;
+            let fail: i64 = row.get(2)?;
+            let last: Option<String> = row.get(3)?;
+            Ok((
+                id,
+                RouteStats {
+                    ok: ok.max(0) as u32,
+                    fail: fail.max(0) as u32,
+                    last_success_at: last,
+                },
+            ))
+        })?;
+        let mut out = std::collections::HashMap::new();
+        for r in rows {
+            let (id, stats) = r?;
+            out.insert(id, stats);
         }
         Ok(out)
     }

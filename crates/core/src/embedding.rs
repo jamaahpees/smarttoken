@@ -2,6 +2,11 @@ use crate::recall::tokenize;
 
 pub const DIM: usize = 128;
 
+/// Stable identifier for the current embedding algorithm and dimension.
+/// Stored alongside vectors so a model swap re-embeds the library once.
+pub const EMBED_MODEL_ID: &str = "hashed-trigram-v1-128";
+pub const EMBED_DIMS: i64 = DIM as i64;
+
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in bytes {
