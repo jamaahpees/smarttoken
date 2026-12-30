@@ -12,6 +12,7 @@ const TABS = [
   { id: 'recall', label: 'Recall', icon: 'recall' },
   { id: 'compact', label: 'Compact', icon: 'compact' },
   { id: 'universe', label: 'Universe', icon: 'universe' },
+  { id: 'guides', label: 'Guides', icon: 'book' },
 ]
 const SAMPLE_QUERIES = ['cors preflight express', 'sqlite database is locked', 'git merge conflict lock file', 'vite env variable client']
 
@@ -1844,6 +1845,383 @@ function ImpactPanel({ routes, onNew }) {
   )
 }
 
+const GUIDE_WORKFLOWS = [
+  {
+    id: 'coding-loop',
+    label: 'Coding loop',
+    title: 'Autonomous coding loop',
+    summary: 'Recall before coding, verify with real evidence, then record the outcome so the next recall ranks better.',
+    steps: [
+      {
+        icon: 'recall',
+        title: 'Recall',
+        detail: 'Call suggest_routes for a compact top-3 shortlist, then recall_route for the selected full route.',
+        code: 'suggest_routes → recall_route',
+      },
+      {
+        icon: 'routes',
+        title: 'Implement',
+        detail: 'Reuse the route steps and verify_cmd; adapt to the current repository and stack.',
+        code: 'smarttoken route find "..."',
+      },
+      {
+        icon: 'check',
+        title: 'Verify with evidence',
+        detail: 'Run the verification command and capture command, exit code, output excerpt or commit.',
+        code: 'report_outcome({ id, kind: "verify", evidence })',
+      },
+      {
+        icon: 'chart',
+        title: 'Learn & gate',
+        detail: 'Events update outcome stats and decayed confidence; eval keeps ranking quality honest.',
+        code: 'route evolve · eval --gate',
+      },
+    ],
+    loop: 'Outcome events feed the next recall score and confidence decay. Unverified work stays a draft; a human or evidence gate promotes it.',
+  },
+  {
+    id: 'hook-lifecycle',
+    label: 'Hook lifecycle',
+    title: 'Session hook lifecycle',
+    summary: 'Hooks are opt-in, profile-aware, bounded, and fail-open so an agent session never blocks on memory.',
+    steps: [
+      {
+        icon: 'play',
+        title: 'session-start',
+        detail: 'Injects recalled routes for the current task before the agent starts coding. Enabled in every profile.',
+        code: 'hook session-start --task "..." --budget 4000',
+      },
+      {
+        icon: 'compact',
+        title: 'pre-compact',
+        detail: 'Emits up to 3 bounded routes so verified context survives context compaction.',
+        code: 'hook pre-compact --task "..." --budget 2000',
+      },
+      {
+        icon: 'recall',
+        title: 'user-prompt',
+        detail: 'Optional advisory top-3 metadata suggestions on user prompts (strict profile only).',
+        code: 'SMARTTOKEN_HOOK_PROFILE=strict hook user-prompt',
+      },
+      {
+        icon: 'archive',
+        title: 'session-end',
+        detail: 'Saves a draft route from the session payload; verification still requires evidence.',
+        code: 'hook session-end --file payload.json',
+      },
+    ],
+    loop: 'Profiles: minimal = session-start · standard adds session-end + pre-compact · strict adds user-prompt. Disable with SMARTTOKEN_DISABLED_HOOKS; timeout with SMARTTOKEN_HOOK_TIMEOUT_MS; preview with --dry-run.',
+  },
+  {
+    id: 'eval-impact',
+    label: 'Eval & Impact',
+    title: 'Evidence-backed quality loop',
+    summary: 'Golden evaluation gates ranking quality while local telemetry shows context saved and measured recall latency.',
+    steps: [
+      {
+        icon: 'play',
+        title: 'Run eval',
+        detail: 'Reports precision@k, recall@k, MRR, pass@k, pass^k, measured latency p50/p95, tokens and evidence loss.',
+        code: 'smarttoken eval --file evals/golden.json',
+      },
+      {
+        icon: 'check',
+        title: 'Gate regression',
+        detail: 'Exits non-zero when ranked-quality metrics drop below the stored baseline.',
+        code: 'smarttoken eval --gate evals/baseline.json',
+      },
+      {
+        icon: 'chart',
+        title: 'Inspect impact',
+        detail: 'Local telemetry: tokens saved, latency p50/p95, daily p95 trend, recent recalls and eval history.',
+        code: 'smarttoken impact',
+      },
+      {
+        icon: 'layers',
+        title: 'Retain & prune',
+        detail: 'Keep the local database small with retention pruning; savings and read-time stay labeled as estimates.',
+        code: 'smarttoken impact --prune-days 30',
+      },
+    ],
+    loop: 'Latency is machine-dependent and not gated. Benchmark calls are synthetic, not real agent traffic; read-time and speedup assume 1,000 tokens/s prefill.',
+  },
+  {
+    id: 'vault-coexistence',
+    label: 'Vault & safety',
+    title: 'Portable memory & safety checks',
+    summary: 'Move verified routes between repositories or machines with integrity checks and merge-only imports.',
+    steps: [
+      {
+        icon: 'routes',
+        title: 'Export bundle',
+        detail: 'Writes markdown routes/paths plus manifest.json with file list, sizes, SHA-256 hashes and version.',
+        code: 'smarttoken vault export ./vault',
+      },
+      {
+        icon: 'layers',
+        title: 'Verify bundle',
+        detail: 'Import validates manifest version, bounds, safe paths, file sizes, hashes and secret patterns before any write.',
+        code: 'manifest.json · sha256 · scan_secrets',
+      },
+      {
+        icon: 'check',
+        title: 'Merge safely',
+        detail: 'Adds new ids and skips existing ids by default; --overwrite updates only when asked. Never hard deletes.',
+        code: 'smarttoken vault import ./vault',
+      },
+      {
+        icon: 'pin',
+        title: 'Diagnose',
+        detail: 'Read-only doctor reports SQLite integrity, route↔FTS↔vector drift, DB size and prune hints.',
+        code: 'smarttoken doctor',
+      },
+    ],
+    loop: 'SmartToken coexists with ACS: it never writes ACS/9Router data. Use smarttoken acs preflight|install|sync|status|verify|uninstall for merge-only config integration.',
+  },
+]
+
+const MCP_SNIPPET = `{
+  "mcpServers": {
+    "smarttoken": {
+      "command": "smarttoken",
+      "args": ["mcp"],
+      "env": { "SMARTTOKEN_ROOT": "<repo>" }
+    }
+  }
+}`
+
+const AGENT_LOOP_SNIPPET = `1. suggest_routes({ query, persona })
+2. recall_route({ query, budget_tokens })
+3. implement route steps + verify_cmd
+4. report_outcome({ id, kind: "verify", evidence })`
+
+const HOOK_SNIPPET = `# Generated under .smarttoken/clients/hooks/
+SMARTTOKEN_HOOK_PROFILE=standard \\
+  smarttoken hook session-start --task "cors preflight" --budget 4000
+
+smarttoken hook pre-compact --task "cors preflight" --budget 2000
+SMARTTOKEN_HOOK_PROFILE=strict \\
+  smarttoken hook user-prompt --prompt "cors preflight"`
+
+const VAULT_CLI_SNIPPET = `smarttoken vault export ./vault --scope project
+smarttoken vault import ./vault            # verify + merge
+smarttoken eval --gate evals/baseline.json
+smarttoken doctor`
+
+function GuidesPanel() {
+  const [workflowId, setWorkflowId] = useState('coding-loop')
+  const workflow = GUIDE_WORKFLOWS.find((w) => w.id === workflowId) || GUIDE_WORKFLOWS[0]
+
+  const selectWorkflow = (id, focus = false) => {
+    setWorkflowId(id)
+    if (focus && typeof document !== 'undefined') {
+      window.requestAnimationFrame(() => document.getElementById(`wf-tab-${id}`)?.focus())
+    }
+  }
+
+  const onWorkflowKeyDown = (event) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+    event.preventDefault()
+    const idx = GUIDE_WORKFLOWS.findIndex((w) => w.id === workflowId)
+    const delta = event.key === 'ArrowRight' ? 1 : -1
+    const next = GUIDE_WORKFLOWS[(idx + delta + GUIDE_WORKFLOWS.length) % GUIDE_WORKFLOWS.length]
+    selectWorkflow(next.id, true)
+  }
+
+  return (
+    <div className="panel guides">
+      <div className="toolbar guides-hero">
+        <div className="field-grow toolbar-text">
+          <strong>Guides &amp; Documentation</strong>
+          <span className="muted">Technical integration guides and autonomous agent workflows</span>
+        </div>
+        <span className="tag guide-version">
+          <Icon name="book" size={12} /> v0.2.0
+        </span>
+      </div>
+
+      <section className="guide-section" aria-labelledby="workflow-heading">
+        <div className="section-title" id="workflow-heading">
+          <Icon name="layers" size={14} /> Workflow visualizer
+        </div>
+        <div className="workflow-switch" role="tablist" aria-label="Choose workflow">
+          {GUIDE_WORKFLOWS.map((w) => (
+            <button
+              type="button"
+              key={w.id}
+              id={`wf-tab-${w.id}`}
+              role="tab"
+              aria-selected={workflowId === w.id}
+              aria-controls="wf-panel"
+              tabIndex={workflowId === w.id ? 0 : -1}
+              className="workflow-tab"
+              onClick={() => selectWorkflow(w.id)}
+              onKeyDown={onWorkflowKeyDown}
+            >
+              {w.label}
+            </button>
+          ))}
+        </div>
+        <div
+          className="workflow-card"
+          id="wf-panel"
+          role="tabpanel"
+          aria-labelledby={`wf-tab-${workflow.id}`}
+        >
+          <div className="workflow-head">
+            <h3>{workflow.title}</h3>
+            <p className="muted">{workflow.summary}</p>
+          </div>
+          <ol className="workflow-steps" aria-label={`${workflow.title} steps`}>
+            {workflow.steps.map((step) => (
+              <li className="workflow-step" key={step.title}>
+                <div className="workflow-node">
+                  <span className="workflow-icon">
+                    <Icon name={step.icon} size={16} />
+                  </span>
+                  <strong>{step.title}</strong>
+                  <p>{step.detail}</p>
+                  <code className="workflow-code">{step.code}</code>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <div className="workflow-loop" role="note">
+            <Icon name="refresh" size={14} />
+            <span>{workflow.loop}</span>
+          </div>
+        </div>
+      </section>
+
+      <section className="guide-section" aria-labelledby="integration-heading">
+        <div className="section-title" id="integration-heading">
+          <Icon name="book" size={14} /> Technical integration guides
+        </div>
+        <div className="guide-grid">
+          <article className="guide-card">
+            <div className="guide-card-head">
+              <h3>MCP integration</h3>
+              <span className="tag">stdio + HTTP</span>
+            </div>
+            <p className="muted">
+              Register the stdio server in OpenCode, Claude Code, Codex, Antigravity, Cursor or Gemini CLI. The HTTP
+              endpoint is <code>/mcp</code> on the local server; protect it with <code>SMARTTOKEN_TOKEN</code> when needed.
+            </p>
+            <div className="code-block">
+              <CopyButton text={MCP_SNIPPET} label="Copy MCP config" />
+              <pre className="code">{MCP_SNIPPET}</pre>
+            </div>
+            <ul className="guide-list">
+              <li><code>suggest_routes</code> — top-3 metadata-only suggestions, re-verified against the store.</li>
+              <li><code>recall_route</code> — full ranked routes packed within a token budget.</li>
+              <li><code>save_route</code>, <code>report_outcome</code>, <code>get_route</code>, <code>list_routes</code>.</li>
+            </ul>
+          </article>
+
+          <article className="guide-card">
+            <div className="guide-card-head">
+              <h3>Autonomous agent contract</h3>
+              <span className="tag">evidence first</span>
+            </div>
+            <p className="muted">
+              Keep the loop deterministic: recall before coding, adapt the route, verify with a real command, then
+              report the outcome. Never promote a route without evidence.
+            </p>
+            <div className="code-block">
+              <CopyButton text={AGENT_LOOP_SNIPPET} label="Copy agent loop" />
+              <pre className="code">{AGENT_LOOP_SNIPPET}</pre>
+            </div>
+            <ul className="guide-list">
+              <li>Agent proposes; engine validates; human decides on ambiguous changes.</li>
+              <li>Secret patterns are rejected on write and redacted in recall telemetry.</li>
+              <li><code>draft → testing → verified → stale → archived</code>; archive is reversible, never hard delete.</li>
+            </ul>
+          </article>
+
+          <article className="guide-card">
+            <div className="guide-card-head">
+              <h3>Hooks &amp; profiles</h3>
+              <span className="tag">fail-open</span>
+            </div>
+            <p className="muted">
+              Generated scripts and Claude snippets live under <code>.smarttoken/clients/hooks/</code>. The installer
+              merges with a backup and never overwrites existing user hooks or MCP entries.
+            </p>
+            <div className="table-wrap">
+              <table className="data-table guide-table">
+                <caption className="sr-only">Hook profiles and enabled hooks</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Profile</th>
+                    <th scope="col">Enabled hooks</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>minimal</code></td>
+                    <td>session-start</td>
+                  </tr>
+                  <tr>
+                    <td><code>standard</code></td>
+                    <td>session-start, session-end, pre-compact</td>
+                  </tr>
+                  <tr>
+                    <td><code>strict</code></td>
+                    <td>all of standard + user-prompt</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="code-block">
+              <CopyButton text={HOOK_SNIPPET} label="Copy hook examples" />
+              <pre className="code">{HOOK_SNIPPET}</pre>
+            </div>
+            <p className="guide-footnote muted">
+              <code>SMARTTOKEN_DISABLED_HOOKS</code> accepts a comma list or <code>*</code>; <code>--dry-run</code> prints
+              the planned action without touching the store; <code>SMARTTOKEN_HOOK_TIMEOUT_MS</code> bounds execution.
+            </p>
+          </article>
+
+          <article className="guide-card">
+            <div className="guide-card-head">
+              <h3>CLI, vault &amp; coexistence</h3>
+              <span className="tag">local-only</span>
+            </div>
+            <p className="muted">
+              Use CLI commands for scripted workflows, portable bundles and read-only diagnostics. SmartToken keeps its
+              own <code>.smarttoken/</code> data and never writes ACS or 9Router databases.
+            </p>
+            <div className="code-block">
+              <CopyButton text={VAULT_CLI_SNIPPET} label="Copy CLI workflow" />
+              <pre className="code">{VAULT_CLI_SNIPPET}</pre>
+            </div>
+            <ul className="guide-list">
+              <li><code>vault import</code> verifies every hash, size, path and secret scan before writing.</li>
+              <li><code>route evolve</code> recomputes decayed confidence; <code>route prune</code> only archives or marks stale.</li>
+              <li><code>smarttoken doctor</code> is read-only: integrity, drift, DB size, prune hints.</li>
+              <li>ACS coexistence: <code>smarttoken acs preflight|install|sync|status|verify|uninstall</code>.</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <aside className="guide-rules" aria-label="Safety guardrails">
+        <div className="section-title">
+          <Icon name="check" size={14} /> Guardrails
+        </div>
+        <div className="guide-rules-grid">
+          <span><strong>Zero-LLM default</strong> deterministic recall, scoring and compaction.</span>
+          <span><strong>Evidence gate</strong> verified requires non-empty verify evidence.</span>
+          <span><strong>No hard delete</strong> archive, stale and prune are reversible.</span>
+          <span><strong>Secrets blocked</strong> scan on write, vault import and telemetry redaction.</span>
+          <span><strong>Bounded outputs</strong> suggestions ≤3, hooks bounded, doctor ≤12 lines.</span>
+          <span><strong>Local data</strong> project files in <code>.smarttoken/</code>; no ACS data writes.</span>
+        </div>
+      </aside>
+    </div>
+  )
+}
+
 function TokenDialog({ hasToken, onApply, onClose }) {
   const [value, setValue] = useState('')
   const [show, setShow] = useState(false)
@@ -2048,6 +2426,7 @@ export default function App() {
                 onOpenPath={setOpenPathId}
               />
             )}
+            {tab === 'guides' && <GuidesPanel />}
           </>
         )}
       </main>

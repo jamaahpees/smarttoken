@@ -15,6 +15,7 @@ All notable changes to this project are documented here. Format based on Keep a 
 - Portable vault: `vault export <dir> [--status] [--scope]` writes markdown+JSON bundle with SHA-256 manifest (format/version/size/count bounds), `vault import <dir> [--overwrite]` verifies hashes/sizes/secrets/paths before any write, skips existing ids by default, and never deletes.
 - Core performance (Phase 01): idempotent SQLite pragmas (`synchronous=NORMAL`, `busy_timeout=5000`, `temp_store=MEMORY`, `cache_size`, `mmap_size`), indexes on route events/status/updated/recall log, batched `outcome_stats()` replacing per-candidate N+1 queries, incremental content-hash + embedding-model `rebuild_from_disk`, and hybrid FTS5 BM25 + bounded dense candidate prefilter with full-scan fallback for small libraries/empty tokens.
 - Provenance: ECC (MIT) patterns documented in `NOTICE`.
+- Web Guides tab: "Guides & Documentation" with an interactive workflow visualizer (coding loop, hook lifecycle, eval/impact, vault/safety), technical integration cards (MCP config, autonomous agent contract, hook profiles, CLI/vault/coexistence), copyable snippets, and guardrails summary.
 
 ### Changed
 
