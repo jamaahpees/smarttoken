@@ -11,7 +11,7 @@
 
 ## 1. Objective & Scope
 
-- In scope: H (confidence 0-1 from verify/fail events with injectable clock decay, project/global scope, CLI promote/prune/evolve, verified only via evidence event), I (portable vault export/import markdown+JSON manifest SHA-256, secret scan, bounded size, no hard delete, never writes ACS/9Router), docs README/CHANGELOG/NOTICE.
+- In scope: H (route confidence score from verify/fail events with injectable clock decay, project/global scope, CLI promote/prune/evolve, verified only via evidence event), I (portable vault export/import markdown+JSON manifest SHA-256, secret scan, bounded size, no hard delete, never writes ACS/9Router), docs README/CHANGELOG/NOTICE.
 - Out of scope: automatic promotion without evidence.
 
 ## 2. Architectural Design
