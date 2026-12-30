@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Path as AxPath, Query, Request, State};
@@ -47,6 +47,7 @@ pub fn router(state: AppState) -> Router {
         .route("/compact/apply", post(compact_apply))
         .route("/paths", get(list_paths))
         .route("/graph", get(graph))
+        .route("/impact", get(impact))
         .with_state(state.clone());
     Router::new()
         .nest("/api/v1", api)
@@ -259,6 +260,13 @@ async fn recall(
     Ok(Json(serde_json::to_value(res).map_err(internal)?))
 }
 
+async fn impact(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let store = st.lock().map_err(internal)?;
+    Ok(Json(
+        serde_json::to_value(store.impact()?).map_err(internal)?,
+    ))
+}
+
 async fn compact_estimate(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
     let store = st.lock().map_err(internal)?;
     Ok(Json(
@@ -364,7 +372,9 @@ fn safe_rel_path(rel: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_rel_path;
+    use std::path::Path;
+
+    use super::{safe_rel_path, static_content_type};
 
     #[test]
     fn static_path_rejects_traversal() {
@@ -375,6 +385,51 @@ mod tests {
         assert!(!safe_rel_path("assets/../../secret.txt"));
         assert!(!safe_rel_path("..\\secret.txt"));
         assert!(!safe_rel_path("/etc/passwd"));
+    }
+
+    #[test]
+    fn static_content_type_covers_brand_images() {
+        assert_eq!(
+            static_content_type(Path::new("index.html")),
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(
+            static_content_type(Path::new("app.js")),
+            "application/javascript; charset=utf-8"
+        );
+        assert_eq!(
+            static_content_type(Path::new("app.css")),
+            "text/css; charset=utf-8"
+        );
+        assert_eq!(static_content_type(Path::new("logo.png")), "image/png");
+        assert_eq!(static_content_type(Path::new("backdrop.jpg")), "image/jpeg");
+        assert_eq!(
+            static_content_type(Path::new("backdrop.webp")),
+            "image/webp"
+        );
+        assert_eq!(
+            static_content_type(Path::new("favicon.ico")),
+            "image/x-icon"
+        );
+        assert_eq!(
+            static_content_type(Path::new("unknown.bin")),
+            "application/octet-stream"
+        );
+    }
+}
+
+fn static_content_type(file: &Path) -> &'static str {
+    match file.extension().and_then(|s| s.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" => "application/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "json" => "application/json",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        _ => "application/octet-stream",
     }
 }
 
@@ -407,15 +462,7 @@ async fn static_handler(State(st): State<AppState>, uri: Uri) -> Response {
     };
     match tokio::fs::read(&file).await {
         Ok(bytes) => {
-            let ct = match file.extension().and_then(|s| s.to_str()).unwrap_or("") {
-                "html" => "text/html; charset=utf-8",
-                "js" => "application/javascript; charset=utf-8",
-                "css" => "text/css; charset=utf-8",
-                "svg" => "image/svg+xml",
-                "json" => "application/json",
-                "png" => "image/png",
-                _ => "application/octet-stream",
-            };
+            let ct = static_content_type(&file);
             let mut resp = ([(header::CONTENT_TYPE, ct)], bytes).into_response();
             if ct.starts_with("text/html") {
                 resp.headers_mut().insert(

@@ -1,0 +1,31 @@
+{
+  "createdAt": "2026-12-30T06:03:53.368Z",
+  "request": "SmartToken app icon bold minimal glowing route glyph connecting three nodes",
+  "domain": "gambar",
+  "asset_category": "app_ui",
+  "project": "SmartToken",
+  "asset_type": "app_icon",
+  "model": "nb/nanobanana-pro",
+  "prompt": "deep dark navy void background with subtle radial glow, bold geometric route path connecting three luminous nodes forming a rising S-curve arrow, thick clean lines, presented clearly in a balanced centered composition, clean isolated background suitable for smarttoken digital use, details: emerald green verified nodes, cyan and violet glowing path edges, one slate node, clean negative space, strong silhouette readable at 32 pixels, lighting: soft neon rim lighting, bright core glow, camera: front-facing orthographic view, sharp focus, app_icon framing, style: modern minimal tech logo, flat vector-like, crisp high-contrast, rounded square app icon, quality: ultra sharp, crisp edges, 4k. Avoid: text, letters, watermark, busy background, low contrast, blurry, photorealistic clutter, thin lines.",
+  "negative_prompt": "text, letters, watermark, busy background, low contrast, blurry, photorealistic clutter, thin lines",
+  "width": 1024,
+  "height": 1024,
+  "batch_count": 1,
+  "layout": "single",
+  "rows": null,
+  "cols": null,
+  "output_mode": "whole",
+  "format": "original",
+  "output_dir": "D:\\coding\\SmartToken\\assets\\generated",
+  "folder_url": "file:///D:/coding/SmartToken/assets/generated/",
+  "files": [
+    {
+      "path": "D:\\coding\\SmartToken\\assets\\generated\\smarttoken_app-icon_20261230-140342_01.png",
+      "url": "file:///D:/coding/SmartToken/assets/generated/smarttoken_app-icon_20261230-140342_01.png",
+      "bytes": 743199,
+      "width": 1024,
+      "height": 1024,
+      "mime": "image/png"
+    }
+  ]
+}
