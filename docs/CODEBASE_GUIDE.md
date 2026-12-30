@@ -5,22 +5,27 @@
 ```
 Cargo.toml                  workspace: crates/core, crates/app
 crates/core/src/
-  model.rs                  Route, Event, KnowledgePath, RecallHit, Graph structs
-  store.rs                  SQLite schema, markdown frontmatter parse/write, events, secret scanner
-  recall.rs                 tokenizer, similarity, score formula, budget packing
-  embedding.rs              deterministic hashed 128-dim embeddings + cosine
+  model.rs                  Route, Event, KnowledgePath, RecallHit, Graph, Impact/Eval/Vault structs
+  store.rs                  SQLite schema/pragmas/indexes, markdown frontmatter, events, secret scanner,
+                            incremental rebuild, confidence lifecycle, vault export/import
+  recall.rs                 tokenizer, similarity, score formula, budget packing, hybrid FTS5 + dense prefilter
+  embedding.rs              deterministic hashed 128-dim embeddings + cosine + EMBED_MODEL_ID
+  hash.rs                   SHA-256 hex helper (content hash + vault manifest)
+  impact.rs                 local recall telemetry aggregation (savings, latency, daily p95, eval history)
   compact.rs                deterministic estimate/apply (clusters, stale drafts, paths)
 crates/app/src/
-  main.rs                   CLI commands (init, setup, doctor, serve, mcp, route, compact, eval, hook, proxy)
+  main.rs                   CLI commands (init, setup, doctor, serve, mcp, route, compact, eval,
+                            impact, hook profiles, vault, proxy)
   server.rs                 axum HTTP API + /mcp + auth/CSP + static GUI + graph builder
-  mcp.rs                    MCP JSON-RPC dispatch (stdio + HTTP) and tools
-  eval.rs                   golden-set evaluation harness
+  mcp.rs                    MCP JSON-RPC dispatch (stdio + HTTP) and tools (incl. suggest_routes)
+  eval.rs                   eval harness 2.0 (ranking metrics, latency, gate, synthetic library)
   llm.rs                    optional high-IQ LLM compaction with validator
   proxy.rs                  pre-routing reverse proxy with in-process recall
   seed.rs                   10 sample routes for first-run demo
-web/                        React + Vite GUI (Board, Routes, Recall, Compact, Universe, token setting)
+web/                        React + Vite GUI (Board, Impact trend/eval history, Routes, Recall, Compact, Universe)
 desktop/                    Optional Tauri v2 shell (excluded from cargo workspace)
 evals/golden.json           golden evaluation set (10 cases)
+evals/baseline.json         stored golden baseline for `eval --gate`
 starter/                    starter pack copied into new repos
 docs/                       PRD, techstack, guide, Context7, glossary, ADR, threat model
 .smarttoken/                this repo's own route memory (created by `smarttoken init`)
@@ -29,10 +34,13 @@ docs/                       PRD, techstack, guide, Context7, glossary, ADR, thre
 ## Data flow
 
 1. GUI/CLI/MCP call core `Store`.
-2. `Store::save_route` scans secrets, writes `routes/<id>.md`, upserts SQLite + FTS5.
-3. `record_event` validates evidence for `verify`, appends `route_events`, updates status, rewrites markdown.
-4. `recall` filters routes, computes similarity + score, packs within budget.
-5. `compact_apply` clusters verified routes, writes `paths/<id>.md`, archives duplicates with `merged_into`, logs archive events.
+2. `Store::open` applies idempotent pragmas/indexes and rebuilds only routes whose markdown SHA-256 or embedding model/dims changed (`route_vec.content_hash`/`embed_model`).
+3. `Store::save_route` scans secrets, writes `routes/<id>.md`, upserts SQLite, FTS5 and vector rows.
+4. `record_event` validates evidence for `verify`, appends `route_events`, updates status and decayed confidence, rewrites markdown.
+5. `recall` loads batched `outcome_stats`, then for libraries >32 active routes prefilters with FTS5 BM25 + bounded dense candidates (fallback to exact full scan otherwise), reranks with similarity + score, packs within budget, and logs local telemetry (secret queries redacted).
+6. `compact_apply` clusters verified routes, writes `paths/<id>.md`, archives duplicates with `merged_into`, logs archive events.
+7. `vault export/import` exchanges markdown + JSON manifest with SHA-256 entries; import verifies all hashes, sizes, paths and secret scans before merging (skips existing ids unless `--overwrite`).
+8. `doctor` opens SQLite read-only for integrity, routes/FTS/vector drift, size and prune hints; `eval` records run history into `eval_run` for the Impact tab.
 
 ## Add a route
 
@@ -50,6 +58,17 @@ docs/                       PRD, techstack, guide, Context7, glossary, ADR, thre
 - `testing` → draft becomes testing.
 - `stale`, `archive`/`archived` set directly.
 - `pin` sets `pinned = true` (score boost).
+- Confidence (0.3-0.9) is deterministic from ok/fail counts and age decay with injectable clock.
+- `route promote <id>` sets `verified` only when a non-empty verify/ok event exists.
+- `route prune [--threshold] [--apply]` proposes/applies reversible archive (drafts) or stale (others).
+- `route evolve` recomputes confidence and transitions: verified <0.45 → stale; testing ≥0.75 with verify evidence → verified.
+
+## Hooks and eval
+
+- Hook profiles: `SMARTTOKEN_HOOK_PROFILE=minimal|standard|strict`; `SMARTTOKEN_DISABLED_HOOKS` comma list; fail-open timeout `SMARTTOKEN_HOOK_TIMEOUT_MS`; `--dry-run`.
+- Hooks: `session-start`, `session-end`, `pre-compact` (bounded context), `user-prompt` (opt-in advisory top 3).
+- `smarttoken eval --file evals/golden.json [--gate evals/baseline.json] [--synthetic N]` reports precision@k, recall@k, MRR, pass@k, pass^k, p50/p95 latency, tokens, evidence loss.
+- `smarttoken impact [--prune-days N]` exposes local recall telemetry, daily p95 trend, recent calls and eval history.
 
 ## Engine vs data
 

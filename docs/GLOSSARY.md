@@ -13,3 +13,8 @@
 - **Pinned** — human-marked important route; overrides decay and gets score boost.
 - **Archive** — reversible removal from active recall; no hard delete.
 - **Memory Universe** — graph view of routes, paths, similarity and merge lineage.
+- **Confidence** — deterministic score in 0.3-0.9 from verify/fail counts and age decay; drives lifecycle proposals, never bypasses evidence.
+- **Pre-compact hook** — emits up to 3 bounded routes before context compaction so context survives compaction.
+- **suggest_routes** — MCP tool returning max 3 metadata-only route summaries, re-verified against the store.
+- **Vault** — portable markdown+JSON bundle with SHA-256 manifest; import verifies hashes/secrets/bounds before merge-only writes.
+- **pass@k / pass^k** — eval metrics: fraction of cases passing at k, and extrapolated probability all k trials pass (`pass_at_k^3`).
