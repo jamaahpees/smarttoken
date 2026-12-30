@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::embedding::{EMBED_DIMS, EMBED_MODEL_ID};
 use crate::hash::sha256_hex;
-use crate::model::{Event, KnowledgePath, Route, RouteDraft, RouteStats};
+use crate::model::{EvalRun, EvalRunRecord, Event, KnowledgePath, Route, RouteDraft, RouteStats};
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -908,6 +908,108 @@ impl Store {
             out.push(r?);
         }
         Ok(out)
+    }
+
+    pub fn record_eval_run(&self, rec: &EvalRunRecord) -> Result<EvalRun, StoreError> {
+        let ran_at = now();
+        self.conn.execute(
+            "INSERT INTO eval_run(ran_at, cases, passed, pass_rate, mean_precision_at_k,
+                mean_recall_at_k, mrr, pass_at_k, pass_pow_k, latency_p50_ms, latency_p95_ms,
+                gate_passed)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                ran_at,
+                rec.cases as i64,
+                rec.passed as i64,
+                rec.pass_rate,
+                rec.mean_precision_at_k,
+                rec.mean_recall_at_k,
+                rec.mrr,
+                rec.pass_at_k,
+                rec.pass_pow_k,
+                rec.latency_p50_ms,
+                rec.latency_p95_ms,
+                if rec.gate_passed { 1 } else { 0 },
+            ],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        Ok(EvalRun {
+            id,
+            ran_at,
+            cases: rec.cases,
+            passed: rec.passed,
+            pass_rate: rec.pass_rate,
+            mean_precision_at_k: rec.mean_precision_at_k,
+            mean_recall_at_k: rec.mean_recall_at_k,
+            mrr: rec.mrr,
+            pass_at_k: rec.pass_at_k,
+            pass_pow_k: rec.pass_pow_k,
+            latency_p50_ms: rec.latency_p50_ms,
+            latency_p95_ms: rec.latency_p95_ms,
+            gate_passed: rec.gate_passed,
+        })
+    }
+
+    /// Bounded eval run history, newest first.
+    pub fn eval_history(&self, limit: usize) -> Result<Vec<EvalRun>, StoreError> {
+        let limit = limit.clamp(1, 100) as i64;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, ran_at, cases, passed, pass_rate, mean_precision_at_k,
+                    mean_recall_at_k, mrr, pass_at_k, pass_pow_k, latency_p50_ms,
+                    latency_p95_ms, gate_passed
+             FROM eval_run ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit], |row| {
+            Ok(EvalRun {
+                id: row.get(0)?,
+                ran_at: row.get(1)?,
+                cases: row.get::<_, i64>(2)?.max(0) as usize,
+                passed: row.get::<_, i64>(3)?.max(0) as usize,
+                pass_rate: row.get(4)?,
+                mean_precision_at_k: row.get(5)?,
+                mean_recall_at_k: row.get(6)?,
+                mrr: row.get(7)?,
+                pass_at_k: row.get(8)?,
+                pass_pow_k: row.get(9)?,
+                latency_p50_ms: row.get(10)?,
+                latency_p95_ms: row.get(11)?,
+                gate_passed: row.get::<_, i64>(12)? != 0,
+            })
+        })?;
+        let mut out = vec![];
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Retention prune for local recall telemetry. Returns rows removed.
+    pub fn prune_recall_log(&self, keep_days: i64) -> Result<usize, StoreError> {
+        let keep_days = keep_days.clamp(1, 3650);
+        let cutoff = (Utc::now() - chrono::Duration::days(keep_days)).to_rfc3339();
+        let removed = self.conn.execute(
+            "DELETE FROM recall_log WHERE created_at < ?1",
+            params![cutoff],
+        )?;
+        Ok(removed)
+    }
+
+    /// Keep only the newest `keep` eval runs. Returns rows removed.
+    pub fn prune_eval_runs(&self, keep: usize) -> Result<usize, StoreError> {
+        let keep = keep.clamp(1, 1000) as i64;
+        let removed = self.conn.execute(
+            "DELETE FROM eval_run WHERE id NOT IN
+               (SELECT id FROM eval_run ORDER BY id DESC LIMIT ?1)",
+            params![keep],
+        )?;
+        Ok(removed)
+    }
+
+    /// Prune recall telemetry older than `keep_days` and keep at most 100 eval runs.
+    pub fn prune_telemetry(&self, keep_days: i64) -> Result<(usize, usize), StoreError> {
+        let recalls = self.prune_recall_log(keep_days)?;
+        let evals = self.prune_eval_runs(100)?;
+        Ok((recalls, evals))
     }
 
     pub fn new_path_id() -> String {

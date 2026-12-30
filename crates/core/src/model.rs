@@ -129,6 +129,12 @@ pub struct RecallLog {
     pub candidates: usize,
     pub baseline_tokens: usize,
     pub latency_us: i64,
+    #[serde(default)]
+    pub prefilter_candidates: Option<usize>,
+    #[serde(default)]
+    pub top_route: Option<String>,
+    #[serde(default)]
+    pub cache_hit: bool,
     pub created_at: String,
 }
 
@@ -140,7 +146,45 @@ pub struct DailyImpact {
     pub baseline_tokens: usize,
     pub tokens_saved: usize,
     pub avg_latency_ms: f64,
+    pub p95_latency_ms: f64,
     pub avg_hits: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvalRunRecord {
+    pub cases: usize,
+    pub passed: usize,
+    pub pass_rate: f64,
+    pub mean_precision_at_k: f64,
+    pub mean_recall_at_k: f64,
+    pub mrr: f64,
+    pub pass_at_k: f64,
+    pub pass_pow_k: f64,
+    pub latency_p50_ms: f64,
+    pub latency_p95_ms: f64,
+    #[serde(default = "default_true")]
+    pub gate_passed: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvalRun {
+    pub id: i64,
+    pub ran_at: String,
+    pub cases: usize,
+    pub passed: usize,
+    pub pass_rate: f64,
+    pub mean_precision_at_k: f64,
+    pub mean_recall_at_k: f64,
+    pub mrr: f64,
+    pub pass_at_k: f64,
+    pub pass_pow_k: f64,
+    pub latency_p50_ms: f64,
+    pub latency_p95_ms: f64,
+    pub gate_passed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,6 +214,7 @@ pub struct ImpactReport {
     pub assumed_tokens_per_sec: u32,
     pub daily: Vec<DailyImpact>,
     pub recent: Vec<RecallLog>,
+    pub eval_history: Vec<EvalRun>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

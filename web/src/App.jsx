@@ -1342,6 +1342,103 @@ function LatencyBars({ recalls }) {
   )
 }
 
+function P95TrendChart({ days }) {
+  if (!days || days.length === 0) {
+    return (
+      <div className="empty-state-inline">
+        <p>No daily latency telemetry yet. Run a recall or benchmark to start the trend.</p>
+      </div>
+    )
+  }
+  const W = 640
+  const H = 220
+  const pad = { top: 24, right: 16, bottom: 32, left: 46 }
+  const iw = W - pad.left - pad.right
+  const ih = H - pad.top - pad.bottom
+  const p95 = days.map((d) => Math.max(0, Number(d.p95_latency_ms) || 0))
+  const avg = days.map((d) => Math.max(0, Number(d.avg_latency_ms) || 0))
+  const maxMs = Math.max(0.1, niceCeil(Math.max(0.1, ...p95, ...avg)))
+  const xOf = (i) => pad.left + (days.length === 1 ? iw / 2 : (i / (days.length - 1)) * iw)
+  const yOf = (ms) => pad.top + ih - (ms / maxMs) * ih
+  const p95Line = p95.map((v, i) => `${xOf(i)},${yOf(v)}`).join(' ')
+  const avgLine = avg.map((v, i) => `${xOf(i)},${yOf(v)}`).join(' ')
+  const grid = [0, 0.5, 1].map((f) => maxMs * f)
+  const first = p95[0]
+  const latest = p95[p95.length - 1]
+  const peak = Math.max(...p95)
+  const labelEvery = Math.max(1, Math.ceil(days.length / 6))
+
+  return (
+    <>
+      <svg
+        className="latency-svg"
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={`Daily p95 recall latency trend over ${days.length} day${days.length === 1 ? '' : 's'}. First ${fmtMs(first)}, latest ${fmtMs(latest)}, peak ${fmtMs(peak)}.`}
+      >
+        {grid.map((g) => (
+          <g key={g}>
+            <line className="lat-grid" x1={pad.left} x2={W - pad.right} y1={yOf(g)} y2={yOf(g)} />
+            <text className="lat-axis" x={pad.left - 8} y={yOf(g) + 3.5} textAnchor="end">
+              {axisNum(g)}
+            </text>
+          </g>
+        ))}
+        <text className="lat-axis" x={pad.left - 8} y={pad.top - 10} textAnchor="end">
+          ms
+        </text>
+        {days.length > 1 && (
+          <>
+            <polyline className="trend-avg" points={avgLine} />
+            <polyline className="trend-p95" points={p95Line} />
+          </>
+        )}
+        {days.map((d, i) => {
+          const showLabel = i === 0 || i === days.length - 1 || i % labelEvery === 0
+          return (
+            <g key={d.day}>
+              <title>{`${d.day} — p95 ${fmtMs(p95[i])} · avg ${fmtMs(avg[i])} · ${fmtInt(d.recalls)} recall${d.recalls === 1 ? '' : 's'}`}</title>
+              <circle className="trend-dot trend-dot-avg" cx={xOf(i)} cy={yOf(avg[i])} r="2.5" />
+              <circle className="trend-dot" cx={xOf(i)} cy={yOf(p95[i])} r="3.5" />
+              {showLabel && (
+                <text className="lat-label" x={xOf(i)} y={H - 12} textAnchor="middle">
+                  {String(d.day || '').slice(5)}
+                </text>
+              )}
+            </g>
+          )
+        })}
+      </svg>
+      <details className="trend-details">
+        <summary>Daily values table</summary>
+        <div className="table-wrap">
+          <table className="data-table">
+            <caption className="sr-only">Daily average and p95 recall latency</caption>
+            <thead>
+              <tr>
+                <th scope="col">Day</th>
+                <th scope="col" className="num">Recalls</th>
+                <th scope="col" className="num">Avg</th>
+                <th scope="col" className="num">p95</th>
+              </tr>
+            </thead>
+            <tbody>
+              {days.map((d) => (
+                <tr key={d.day}>
+                  <td className="nowrap">{d.day}</td>
+                  <td className="num mono">{fmtInt(d.recalls)}</td>
+                  <td className="num mono">{fmtMs(d.avg_latency_ms)}</td>
+                  <td className="num mono">{fmtMs(d.p95_latency_ms)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </>
+  )
+}
+
 function ImpactPanel({ routes, onNew }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -1600,6 +1697,29 @@ function ImpactPanel({ routes, onNew }) {
             </figure>
           </div>
 
+          <figure className="chart-card">
+            <figcaption>
+              <div className="chart-head">
+                <div>
+                  <h3>P95 latency trend</h3>
+                  <p className="muted">Daily p95 recall latency from local telemetry, last {(d.daily || []).length} day(s).</p>
+                </div>
+                <div className="legend">
+                  <span className="legend-item">
+                    <i style={{ background: 'var(--accent)' }} /> p95
+                  </span>
+                  <span className="legend-item">
+                    <i style={{ background: 'var(--warning)' }} /> avg
+                  </span>
+                </div>
+              </div>
+            </figcaption>
+            <P95TrendChart days={d.daily || []} />
+            <p className="chart-note">
+              Measured engine time per recall. Exact daily values are available in the daily values table above.
+            </p>
+          </figure>
+
           <section aria-label="Recent recall telemetry">
             <div className="section-title">
               <Icon name="clock" size={14} /> Recent recalls <span className="count">{recent.length}</span>
@@ -1615,6 +1735,7 @@ function ImpactPanel({ routes, onNew }) {
                     <th scope="col" className="num">Library</th>
                     <th scope="col" className="num">Saved</th>
                     <th scope="col" className="num">Hits</th>
+                    <th scope="col" className="num" title="Scored candidates (full scan or FTS5 + dense prefilter)">Candidates</th>
                     <th scope="col" className="num">Latency</th>
                     <th scope="col">When</th>
                   </tr>
@@ -1633,6 +1754,16 @@ function ImpactPanel({ routes, onNew }) {
                         <td className="num mono">{hit ? fmtInt(r.baseline_tokens) : '—'}</td>
                         <td className="num mono saved">{hit ? `+${fmtInt(saved)}` : '0'}</td>
                         <td className="num mono">{r.hits}</td>
+                        <td
+                          className="num mono"
+                          title={
+                            r.prefilter_candidates != null
+                              ? `${r.prefilter_candidates} prefilter candidates${r.top_route ? ` · top ${r.top_route}` : ''}`
+                              : 'Full-scan path'
+                          }
+                        >
+                          {r.candidates}
+                        </td>
                         <td className="num mono">{fmtMs(r.latency_us / 1000)}</td>
                         <td className="muted nowrap">{fmtClock(r.created_at)}</td>
                       </tr>
@@ -1641,6 +1772,60 @@ function ImpactPanel({ routes, onNew }) {
                 </tbody>
               </table>
             </div>
+          </section>
+
+          <section aria-label="Eval run history">
+            <div className="section-title">
+              <Icon name="chart" size={14} /> Eval history <span className="count">{(d.eval_history || []).length}</span>
+            </div>
+            {(d.eval_history || []).length === 0 ? (
+              <div className="empty-state-inline">
+                <p>
+                  No eval runs stored yet. Run <code>smarttoken eval --file evals/golden.json</code> to record retrieval
+                  quality and latency history.
+                </p>
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <caption className="sr-only">Stored eval runs with ranking quality, latency and gate status</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">When</th>
+                      <th scope="col" className="num">Cases</th>
+                      <th scope="col" className="num">Pass@k</th>
+                      <th scope="col" className="num">Pass^k</th>
+                      <th scope="col" className="num">Precision@k</th>
+                      <th scope="col" className="num">Recall@k</th>
+                      <th scope="col" className="num">MRR</th>
+                      <th scope="col" className="num">p50</th>
+                      <th scope="col" className="num">p95</th>
+                      <th scope="col">Gate</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.eval_history.map((run) => (
+                      <tr key={run.id}>
+                        <td className="muted nowrap">{fmtClock(run.ran_at)}</td>
+                        <td className="num mono">{fmtInt(run.cases)}</td>
+                        <td className="num mono">{Number(run.pass_at_k).toFixed(2)}</td>
+                        <td className="num mono">{Number(run.pass_pow_k).toFixed(2)}</td>
+                        <td className="num mono">{Number(run.mean_precision_at_k).toFixed(2)}</td>
+                        <td className="num mono">{Number(run.mean_recall_at_k).toFixed(2)}</td>
+                        <td className="num mono">{Number(run.mrr).toFixed(2)}</td>
+                        <td className="num mono">{fmtMs(run.latency_p50_ms)}</td>
+                        <td className="num mono">{fmtMs(run.latency_p95_ms)}</td>
+                        <td>
+                          <span className={`tag ${run.gate_passed ? 'gate-pass' : 'gate-fail'}`}>
+                            {run.gate_passed ? 'PASS' : 'FAIL'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           <p className="chart-note method">

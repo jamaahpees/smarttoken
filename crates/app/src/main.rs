@@ -376,7 +376,8 @@ fn cmd_doctor(root: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
 
 fn print_usage() {
     println!(
-        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup [--hooks]              write MCP client guide + AGENTS.md rule block (+ project Claude hooks)\n  doctor                       check install state\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  compact [--apply]            deterministic compaction estimate / apply\n  compact --model M --base-url URL --budget-tokens N [--apply]\n                               optional high-IQ LLM compaction (user-triggered)\n  eval [--file evals/golden.json]\n  hook session-start [--task T] [--persona P] [--json]\n  hook session-end --file payload.json | --sig T [--evidence E]\n  proxy [--port 4318] --upstream URL [--timeout-ms 50]\n  acs preflight|install|sync|status|verify|uninstall\n                               safe coexistence with ACS (Agnostic Config Suites)\n  version\n\nGlobal: --root <repo>",
+        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup [--hooks]              write MCP client guide + AGENTS.md rule block (+ project Claude hooks)\n  doctor                       check install state\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  compact [--apply]            deterministic compaction estimate / apply\n  compact --model M --base-url URL --budget-tokens N [--apply]\n                               optional high-IQ LLM compaction (user-triggered)\n  eval [--file evals/golden.json] [--gate baseline.json] [--synthetic N]
+  impact [--prune-days N]      print local impact telemetry JSON (optionally prune old logs)\n  hook session-start [--task T] [--persona P] [--json]\n  hook session-end --file payload.json | --sig T [--evidence E]\n  proxy [--port 4318] --upstream URL [--timeout-ms 50]\n  acs preflight|install|sync|status|verify|uninstall\n                               safe coexistence with ACS (Agnostic Config Suites)\n  version\n\nGlobal: --root <repo>",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -425,6 +426,22 @@ async fn main() {
             Ok(())
         })(),
         "eval" => (|| -> Result<(), Box<dyn std::error::Error>> {
+            if let Some(n) = flag(&rest, "--synthetic").and_then(|v| v.parse::<usize>().ok()) {
+                let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+                let dir = std::env::temp_dir().join(format!("smarttoken-eval-synthetic-{nanos}"));
+                fs::create_dir_all(&dir)?;
+                let report = {
+                    let store = Store::open(&dir)?;
+                    let (drafts, cases) = eval::synthetic_library(n);
+                    for d in drafts {
+                        store.add_route(d)?;
+                    }
+                    eval::evaluate(&store, &cases).map_err(std::io::Error::other)?
+                };
+                let _ = fs::remove_dir_all(&dir);
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                return Ok(());
+            }
             let store = Store::open(&root)?;
             let file = flag(&rest, "--file").unwrap_or_else(|| "evals/golden.json".into());
             let path = if std::path::Path::new(&file).is_absolute() {
@@ -434,7 +451,37 @@ async fn main() {
             };
             let text = fs::read_to_string(&path)?;
             let cases: Vec<eval::GoldenCase> = serde_json::from_str(&text)?;
-            let report = eval::run_eval(&store, &cases).map_err(std::io::Error::other)?;
+            let report = eval::evaluate(&store, &cases).map_err(std::io::Error::other)?;
+            let mut out = serde_json::to_value(&report)?;
+            let mut gate_passed = true;
+            if let Some(gate_file) = flag(&rest, "--gate") {
+                let gate_path = if std::path::Path::new(&gate_file).is_absolute() {
+                    PathBuf::from(&gate_file)
+                } else {
+                    root.join(&gate_file)
+                };
+                let baseline: serde_json::Value =
+                    serde_json::from_str(&fs::read_to_string(&gate_path)?)?;
+                let gate = eval::check_gate(&report, &baseline, eval::DEFAULT_GATE_TOLERANCE);
+                gate_passed = gate.passed;
+                out["gate"] = serde_json::to_value(&gate)?;
+            }
+            store.record_eval_run(&eval::to_record(&report, gate_passed))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            if !gate_passed {
+                return Err(
+                    "eval gate failed: ranked-quality metric dropped below baseline".into(),
+                );
+            }
+            Ok(())
+        })(),
+        "impact" => (|| -> Result<(), Box<dyn std::error::Error>> {
+            let store = Store::open(&root)?;
+            if let Some(days) = flag(&rest, "--prune-days").and_then(|v| v.parse::<i64>().ok()) {
+                let (recalls, evals) = store.prune_telemetry(days)?;
+                eprintln!("pruned {recalls} recall logs and {evals} eval runs (keep {days} days)");
+            }
+            let report = store.impact()?;
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         })(),

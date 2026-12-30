@@ -8,8 +8,8 @@ pub mod store;
 
 pub use compact::{CompactApply, CompactEstimate};
 pub use model::{
-    DailyImpact, Event, Graph, GraphEdge, GraphNode, ImpactReport, KnowledgePath, RecallHit,
-    RecallLog, RecallResult, Route, RouteDraft, RouteStats,
+    DailyImpact, EvalRun, EvalRunRecord, Event, Graph, GraphEdge, GraphNode, ImpactReport,
+    KnowledgePath, RecallHit, RecallLog, RecallResult, Route, RouteDraft, RouteStats,
 };
 pub use recall::RecallQuery;
 pub use store::{Store, StoreError};
