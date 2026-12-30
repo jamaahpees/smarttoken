@@ -2183,6 +2183,68 @@ pre {
   border-color: rgba(248, 113, 113, 0.3);
 }
 
+.runtime-card.is-paused {
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.runtime-card.is-paused .runtime-badge {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+  color: #fcd34d;
+}
+
+.runtime-chip.is-paused {
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #fcd34d;
+}
+
+.runtime-chip.is-paused .runtime-dot {
+  background: var(--warning);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
+}
+
+.runtime-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.runtime-actions button,
+.runtime-autostart button {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: var(--text-xs);
+}
+
+.runtime-autostart {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border);
+}
+
+.runtime-autostart-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.runtime-autostart-copy strong {
+  font-size: var(--text-xs);
+  font-weight: 650;
+}
+
+.runtime-autostart-copy .muted {
+  overflow: hidden;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .runtime-card-head {
   display: flex;
   align-items: flex-start;

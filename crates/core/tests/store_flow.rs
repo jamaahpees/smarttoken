@@ -275,6 +275,21 @@ fn impact_exposes_trend_eval_history_and_prunes_telemetry() {
 }
 
 #[test]
+fn runtime_pause_flag_persists_in_meta() {
+    let root = tmp_root("pause");
+    let store = Store::open(&root).unwrap();
+    assert!(!store.is_paused().unwrap());
+    store.set_paused(true).unwrap();
+    assert!(store.is_paused().unwrap());
+    // Persists across a fresh open of the same store.
+    drop(store);
+    let reopened = Store::open(&root).unwrap();
+    assert!(reopened.is_paused().unwrap());
+    reopened.set_paused(false).unwrap();
+    assert!(!reopened.is_paused().unwrap());
+}
+
+#[test]
 fn markdown_roundtrip_rebuilds_db() {
     let root = tmp_root("rebuild");
     {

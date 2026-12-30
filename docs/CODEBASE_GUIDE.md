@@ -22,6 +22,7 @@ crates/app/src/
   llm.rs                    optional high-IQ LLM compaction with validator
   proxy.rs                  pre-routing reverse proxy with in-process recall
   seed.rs                   10 sample routes for first-run demo
+  startup.rs                optional start-on-login launcher (Windows Startup .vbs / XDG autostart)
 web/                        React + Vite GUI (Board, Impact trend/eval history, Routes, Recall, Compact, Universe)
 desktop/                    Optional Tauri v2 shell (excluded from cargo workspace)
 evals/golden.json           golden evaluation set (10 cases)
@@ -41,7 +42,8 @@ docs/                       PRD, techstack, guide, Context7, glossary, ADR, thre
 6. `compact_apply` clusters verified routes, writes `paths/<id>.md`, archives duplicates with `merged_into`, logs archive events.
 7. `vault export/import` exchanges markdown + JSON manifest with SHA-256 entries; import verifies all hashes, sizes, paths and secret scans before merging (skips existing ids unless `--overwrite`).
 8. `doctor` opens SQLite read-only for integrity, routes/FTS/vector drift, size and prune hints; `eval` records run history into `eval_run` for the Impact tab.
-9. `GET /api/v1/status` returns library counts plus `runtime` (`server`, `pid`, `started_at`, `uptime_seconds`, transports) for the header live badge and Guides runtime status panel. CLI commands are one-shot; long-running processes are `serve`, `proxy`, and `mcp` (stdio); the optional Tauri desktop shell is detected client-side via Tauri globals.
+9. `GET /api/v1/status` returns library counts plus `runtime` (`server`, `pid`, `started_at`, `uptime_seconds`, transports), `paused` and `autostart` for the header live badge and Guides runtime status panel. CLI commands are one-shot; long-running processes are `serve`, `proxy`, and `mcp` (stdio); the optional Tauri desktop shell is detected client-side via Tauri globals.
+10. Runtime controls: `/api/v1/runtime/pause|resume` toggles `meta.runtime_paused` (hooks, proxy and MCP retrieval skip/fail-open while paused; manual CLI recall still works); `/runtime/stop` and `/runtime/quit` trigger graceful axum shutdown; `/runtime/autostart` enables/disables the login launcher (default off, removable). CLI equivalents: `smarttoken runtime ...` (HTTP client) and `smarttoken startup ...` (local launcher file).
 
 ## Add a route
 

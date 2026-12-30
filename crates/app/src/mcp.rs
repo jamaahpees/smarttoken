@@ -147,6 +147,9 @@ fn call_tool(store: &Store, name: &str, args: &Value) -> Result<Value, String> {
             if query.trim().is_empty() {
                 return Err("query required".into());
             }
+            if store.is_paused().map_err(|e| e.to_string())? {
+                return Ok(json!({ "suggestions": [] }));
+            }
             let max = args
                 .get("max")
                 .and_then(|v| v.as_u64())
@@ -178,6 +181,15 @@ fn call_tool(store: &Store, name: &str, args: &Value) -> Result<Value, String> {
                     .and_then(|v| v.as_u64())
                     .map(|v| v as usize),
             };
+            if store.is_paused().map_err(|e| e.to_string())? {
+                let res = smarttoken_core::RecallResult {
+                    query: q.query,
+                    budget_tokens: q.budget_tokens.unwrap_or(16000).max(200),
+                    tokens_used: 0,
+                    hits: vec![],
+                };
+                return serde_json::to_value(res).map_err(|e| e.to_string());
+            }
             let res = store.recall(&q).map_err(|e| e.to_string())?;
             Ok(serde_json::to_value(res).map_err(|e| e.to_string())?)
         }
@@ -428,6 +440,37 @@ mod tests {
         };
         let out = suggest_payload(&store, &[stale_hit], 3).unwrap();
         assert!(out["suggestions"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn paused_store_returns_empty_mcp_retrieval() {
+        let root = tmp_root("paused");
+        let store = Store::open(&root).unwrap();
+        store.add_route(draft("CORS preflight express")).unwrap();
+        store.set_paused(true).unwrap();
+        let suggested = call_tool(
+            &store,
+            "suggest_routes",
+            &json!({"query": "cors preflight", "max": 3}),
+        )
+        .unwrap();
+        assert!(suggested["suggestions"].as_array().unwrap().is_empty());
+        let recalled = call_tool(
+            &store,
+            "recall_route",
+            &json!({"query": "cors preflight", "budget_tokens": 1000}),
+        )
+        .unwrap();
+        assert!(recalled["hits"].as_array().unwrap().is_empty());
+        assert_eq!(recalled["tokens_used"], 0);
+        store.set_paused(false).unwrap();
+        let resumed = call_tool(
+            &store,
+            "suggest_routes",
+            &json!({"query": "cors preflight", "max": 3}),
+        )
+        .unwrap();
+        assert!(!resumed["suggestions"].as_array().unwrap().is_empty());
     }
 
     #[test]

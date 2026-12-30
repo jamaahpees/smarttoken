@@ -1091,6 +1091,29 @@ impl Store {
         Ok(out)
     }
 
+    /// Runtime automation pause flag persisted in `meta`. Hooks, proxy and
+    /// MCP retrieval treat a paused store as fail-open/empty; data stays intact.
+    pub fn is_paused(&self) -> Result<bool, StoreError> {
+        let value: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key='runtime_paused'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(matches!(value.as_deref(), Some("1") | Some("true")))
+    }
+
+    pub fn set_paused(&self, paused: bool) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO meta(key, value) VALUES('runtime_paused', ?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![if paused { "1" } else { "0" }],
+        )?;
+        Ok(())
+    }
+
     /// Retention prune for local recall telemetry. Returns rows removed.
     pub fn prune_recall_log(&self, keep_days: i64) -> Result<usize, StoreError> {
         let keep_days = keep_days.clamp(1, 3650);

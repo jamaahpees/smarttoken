@@ -5,6 +5,7 @@ mod mcp;
 mod proxy;
 mod seed;
 mod server;
+mod startup;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -235,6 +236,9 @@ fn hook_dry_run_plan(hook: &str, rest: &[String]) -> String {
 
 fn execute_hook(root: &Path, hook: &str, rest: &[String]) -> Result<String, String> {
     let store = Store::open(root).map_err(|e| e.to_string())?;
+    if store.is_paused().map_err(|e| e.to_string())? {
+        return Ok(String::new());
+    }
     match hook {
         "session-start" => {
             let task = flag(rest, "--task").unwrap_or_default();
@@ -949,7 +953,7 @@ fn cmd_doctor(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
 fn print_usage() {
     println!(
-        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup [--hooks]              write MCP client guide + AGENTS.md rule block (+ project Claude hooks)\n  doctor                       read-only diagnostics (integrity, drift, size, prune hints)\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  route promote <id>           evidence-gated promotion to verified\n  route prune [--threshold 0.35] [--apply]\n  route evolve                 recompute confidence and lifecycle transitions\n  vault export <dir> [--status S] [--scope S]\n  vault import <dir> [--overwrite]\n                               portable markdown+JSON bundle with SHA-256 manifest\n  compact [--apply]            deterministic compaction estimate / apply\n  compact --model M --base-url URL --budget-tokens N [--apply]\n                               optional high-IQ LLM compaction (user-triggered)\n  eval [--file evals/golden.json] [--gate baseline.json] [--synthetic N]\n  impact [--prune-days N]      print local impact telemetry JSON (optionally prune old logs)\n  hook session-start [--task T] [--persona P] [--json] [--dry-run]\n  hook session-end --file payload.json | --sig T [--evidence E] [--dry-run]\n  hook pre-compact [--task T] [--budget N] [--dry-run]\n  hook user-prompt --prompt T | --task T [--json] [--dry-run]\n                               profiles: SMARTTOKEN_HOOK_PROFILE=minimal|standard|strict,\n                               SMARTTOKEN_DISABLED_HOOKS=a,b, SMARTTOKEN_HOOK_TIMEOUT_MS=2000\n  proxy [--port 4318] --upstream URL [--timeout-ms 50]\n  acs preflight|install|sync|status|verify|uninstall\n                               safe coexistence with ACS (Agnostic Config Suites)\n  version\n\nGlobal: --root <repo>",
+        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup [--hooks]              write MCP client guide + AGENTS.md rule block (+ project Claude hooks)\n  doctor                       read-only diagnostics (integrity, drift, size, prune hints)\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  route promote <id>           evidence-gated promotion to verified\n  route prune [--threshold 0.35] [--apply]\n  route evolve                 recompute confidence and lifecycle transitions\n  vault export <dir> [--status S] [--scope S]\n  vault import <dir> [--overwrite]\n                               portable markdown+JSON bundle with SHA-256 manifest\n  compact [--apply]            deterministic compaction estimate / apply\n  compact --model M --base-url URL --budget-tokens N [--apply]\n                               optional high-IQ LLM compaction (user-triggered)\n  eval [--file evals/golden.json] [--gate baseline.json] [--synthetic N]\n  impact [--prune-days N]      print local impact telemetry JSON (optionally prune old logs)\n  hook session-start [--task T] [--persona P] [--json] [--dry-run]\n  hook session-end --file payload.json | --sig T [--evidence E] [--dry-run]\n  hook pre-compact [--task T] [--budget N] [--dry-run]\n  hook user-prompt --prompt T | --task T [--json] [--dry-run]\n                               profiles: SMARTTOKEN_HOOK_PROFILE=minimal|standard|strict,\n                               SMARTTOKEN_DISABLED_HOOKS=a,b, SMARTTOKEN_HOOK_TIMEOUT_MS=2000\n  startup status|enable|disable  manage auto-start on login (default off, removable)\n  runtime status|pause|resume|stop|quit [--port 4317]\n                               control running server automation and process\n  proxy [--port 4318] --upstream URL [--timeout-ms 50]\n  acs preflight|install|sync|status|verify|uninstall\n                               safe coexistence with ACS (Agnostic Config Suites)\n  version\n\nGlobal: --root <repo>",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -1267,6 +1271,61 @@ async fn main() {
             }
             Ok(())
         })(),
+        "startup" => (|| -> Result<(), Box<dyn std::error::Error>> {
+            let sub = rest.first().map(|s| s.as_str()).unwrap_or("status");
+            let status = match sub {
+                "status" => startup::status(&root, startup::AUTOSTART_PORT),
+                "enable" => startup::set_enabled(true, &root, startup::AUTOSTART_PORT)
+                    .map_err(std::io::Error::other)?,
+                "disable" => startup::set_enabled(false, &root, startup::AUTOSTART_PORT)
+                    .map_err(std::io::Error::other)?,
+                other => {
+                    return Err(format!(
+                        "unknown startup subcommand: {other} (status|enable|disable)"
+                    )
+                    .into())
+                }
+            };
+            println!("{}", serde_json::to_string_pretty(&status)?);
+            Ok(())
+        })(),
+        "runtime" => (|| -> Result<(), Box<dyn std::error::Error>> {
+            let sub = rest.first().map(|s| s.as_str()).unwrap_or("status");
+            let port = flag(&rest, "--port").unwrap_or_else(|| "4317".into());
+            let base = format!("http://127.0.0.1:{port}");
+            let (method, path) = match sub {
+                "status" => ("GET", "/api/v1/status"),
+                "pause" => ("POST", "/api/v1/runtime/pause"),
+                "resume" => ("POST", "/api/v1/runtime/resume"),
+                "stop" => ("POST", "/api/v1/runtime/stop"),
+                "quit" => ("POST", "/api/v1/runtime/quit"),
+                other => {
+                    return Err(format!(
+                        "unknown runtime subcommand: {other} (status|pause|resume|stop|quit)"
+                    )
+                    .into())
+                }
+            };
+            let mut req = ureq::request(method, &format!("{base}{path}"));
+            if let Ok(token) = std::env::var("SMARTTOKEN_TOKEN") {
+                if !token.is_empty() {
+                    req = req.set("Authorization", &format!("Bearer {token}"));
+                }
+            }
+            let value: serde_json::Value = match req.call() {
+                Ok(resp) => resp.into_json().map_err(|e| e.to_string())?,
+                Err(ureq::Error::Status(code, resp)) => {
+                    return Err(format!(
+                        "runtime HTTP {code}: {}",
+                        resp.into_string().unwrap_or_default()
+                    )
+                    .into())
+                }
+                Err(e) => return Err(format!("runtime unreachable at {base}: {e}").into()),
+            };
+            println!("{}", serde_json::to_string_pretty(&value)?);
+            Ok(())
+        })(),
         "serve" => {
             let res: Result<(), Box<dyn std::error::Error>> = async {
                 let store = Store::open(&root)?;
@@ -1278,7 +1337,9 @@ async fn main() {
                 let addr = format!("127.0.0.1:{port}");
                 let listener = tokio::net::TcpListener::bind(&addr).await?;
                 println!("SmartToken GUI + API: http://{addr}");
-                axum::serve(listener, app).await?;
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(server::shutdown_signal())
+                    .await?;
                 Ok(())
             }
             .await;
@@ -1434,6 +1495,34 @@ mod tests {
 
         let empty = execute_hook(&root, "user-prompt", &["--prompt".into(), "  ".into()]).unwrap();
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn paused_store_skips_hooks_but_keeps_manual_cli_recall() {
+        let root = tmp_root("hook-pause");
+        {
+            let store = Store::open(&root).unwrap();
+            seed_cors(&store, 2);
+            store.set_paused(true).unwrap();
+        }
+        let out = execute_hook(
+            &root,
+            "session-start",
+            &["--task".into(), "cors preflight".into()],
+        )
+        .unwrap();
+        assert!(out.is_empty(), "paused hooks must emit nothing (fail-open)");
+        let store = Store::open(&root).unwrap();
+        let manual = store
+            .recall(&RecallQuery {
+                query: "cors preflight".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            !manual.hits.is_empty(),
+            "manual CLI recall still works while automation is paused"
+        );
     }
 
     #[test]

@@ -2023,9 +2023,67 @@ curl http://127.0.0.1:4317/api/v1/status
 # CLI diagnostics (reads the local DB; no server needed)
 smarttoken doctor`
 
-function GuidesPanel({ status, online, isDesktop, onRefresh }) {
+function GuidesPanel({ status, online, isDesktop, onRefresh, onServerStopped }) {
   const [workflowId, setWorkflowId] = useState('coding-loop')
+  const [confirmAction, setConfirmAction] = useState(null)
+  const [controlBusy, setControlBusy] = useState('')
+  const [runtimeNote, setRuntimeNote] = useState('')
+  const [runtimeErr, setRuntimeErr] = useState('')
   const workflow = GUIDE_WORKFLOWS.find((w) => w.id === workflowId) || GUIDE_WORKFLOWS[0]
+
+  const runtimeControl = async (action, body) => {
+    setControlBusy(action)
+    setRuntimeErr('')
+    setRuntimeNote('')
+    try {
+      const res = await api(`/runtime/${action}`, {
+        method: 'POST',
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      })
+      if (action === 'pause') {
+        setRuntimeNote('Automation paused. Hooks, proxy and MCP retrieval now skip SmartToken; data stays intact.')
+        await onRefresh?.()
+      } else if (action === 'resume') {
+        setRuntimeNote('Automation resumed.')
+        await onRefresh?.()
+      } else if (action === 'autostart') {
+        setRuntimeNote(
+          res.enabled
+            ? 'Auto-start enabled. SmartToken starts hidden when you log in.'
+            : 'Auto-start disabled. No login entry remains.'
+        )
+        await onRefresh?.()
+      } else if (action === 'stop' || action === 'quit') {
+        setRuntimeNote(action === 'stop' ? 'Server is stopping…' : 'Quitting SmartToken…')
+        if (action === 'quit') {
+          const tauri = typeof window !== 'undefined' ? window.__TAURI_INTERNALS__ : null
+          if (tauri?.invoke) {
+            try {
+              await tauri.invoke('quit_app')
+            } catch {
+              /* fall back to window.close below */
+            }
+          } else if (typeof window !== 'undefined') {
+            window.setTimeout(() => {
+              try {
+                window.close()
+              } catch {
+                /* browsers may block closing tabs not opened by script */
+              }
+            }, 300)
+          }
+        }
+        window.setTimeout(() => {
+          if (onServerStopped) onServerStopped()
+          else onRefresh?.()
+        }, 700)
+      }
+    } catch (e) {
+      setRuntimeErr(e.message)
+    } finally {
+      setControlBusy('')
+    }
+  }
 
   const selectWorkflow = (id, focus = false) => {
     setWorkflowId(id)
@@ -2065,16 +2123,28 @@ function GuidesPanel({ status, online, isDesktop, onRefresh }) {
           <Icon name="clock" size={14} /> Runtime status
         </div>
         <div className="runtime-grid">
-          <article className={`runtime-card ${online ? 'is-online' : 'is-offline'}`}>
+          <article
+            className={`runtime-card ${
+              online ? (status?.paused ? 'is-paused' : 'is-online') : 'is-offline'
+            }`}
+          >
             <div className="runtime-card-head">
               <span className="runtime-icon">
                 <Icon name="layers" size={15} />
               </span>
               <div className="runtime-card-title">
                 <h3>API server</h3>
-                <span className="muted">{online ? 'Running · HTTP + GUI + /mcp' : 'Not reachable'}</span>
+                <span className="muted">
+                  {online
+                    ? status?.paused
+                      ? 'Running · automation paused'
+                      : 'Running · HTTP + GUI + /mcp'
+                    : 'Not reachable'}
+                </span>
               </div>
-              <span className="runtime-badge">{online ? 'LIVE' : 'DOWN'}</span>
+              <span className="runtime-badge">
+                {online ? (status?.paused ? 'PAUSED' : 'LIVE') : 'DOWN'}
+              </span>
             </div>
             {online && status ? (
               <dl className="runtime-meta">
@@ -2110,6 +2180,51 @@ function GuidesPanel({ status, online, isDesktop, onRefresh }) {
                 Cannot reach <code>/api/v1/status</code>. Start it with <code>smarttoken serve --port 4317</code>.
               </p>
             )}
+            <div className="runtime-actions" role="group" aria-label="Server controls">
+              <button
+                type="button"
+                onClick={() => runtimeControl(status?.paused ? 'resume' : 'pause')}
+                disabled={!online || !!controlBusy}
+              >
+                <Icon name={status?.paused ? 'play' : 'clock'} size={13} />{' '}
+                {status?.paused ? 'Resume' : 'Pause'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmAction('stop')}
+                disabled={!online || !!controlBusy}
+              >
+                Stop server
+              </button>
+              <button
+                type="button"
+                className="danger-ghost"
+                onClick={() => setConfirmAction('quit')}
+                disabled={!online || !!controlBusy}
+              >
+                Quit
+              </button>
+            </div>
+            <div className="runtime-autostart">
+              <div className="runtime-autostart-copy">
+                <strong>Start on login</strong>
+                <span className="muted">
+                  {status?.autostart?.enabled
+                    ? `Enabled · ${shortQuery(status.autostart.path, 38)}`
+                    : 'Disabled — auto-start off by default'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  runtimeControl('autostart', { enabled: !status?.autostart?.enabled })
+                }
+                disabled={!online || !!controlBusy}
+                aria-pressed={!!status?.autostart?.enabled}
+              >
+                {status?.autostart?.enabled ? 'Disable auto-start' : 'Enable auto-start'}
+              </button>
+            </div>
             <p className="guide-footnote muted">
               Health check from terminal: <code>curl http://127.0.0.1:4317/api/v1/status</code>
             </p>
@@ -2161,6 +2276,16 @@ function GuidesPanel({ status, online, isDesktop, onRefresh }) {
             </div>
           </article>
         </div>
+        {runtimeErr && (
+          <div className="alert error" role="alert">
+            <Icon name="alert" size={15} /> {runtimeErr}
+          </div>
+        )}
+        {runtimeNote && (
+          <div className="alert success" role="status">
+            <Icon name="check" size={15} /> {runtimeNote}
+          </div>
+        )}
       </section>
 
       <section className="guide-section" aria-labelledby="workflow-heading">
@@ -2341,6 +2466,37 @@ function GuidesPanel({ status, online, isDesktop, onRefresh }) {
           <span><strong>Local data</strong> project files in <code>.smarttoken/</code>; no ACS data writes.</span>
         </div>
       </aside>
+
+      {confirmAction && (
+        <Modal
+          title={confirmAction === 'stop' ? 'Stop SmartToken server?' : 'Quit SmartToken?'}
+          onClose={() => setConfirmAction(null)}
+          width={460}
+        >
+          <p className="helper">
+            {confirmAction === 'stop'
+              ? 'The HTTP API, dashboard and HTTP MCP will stop. Local data and drafts stay intact; restart with `smarttoken serve --port 4317`.'
+              : 'The server will shut down and the desktop shell (if used) will close. Local data stays intact.'}
+          </p>
+          <div className="modal-actions">
+            <button type="button" onClick={() => setConfirmAction(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className={confirmAction === 'stop' ? 'primary' : 'danger-ghost'}
+              onClick={() => {
+                const action = confirmAction
+                setConfirmAction(null)
+                runtimeControl(action)
+              }}
+              disabled={!!controlBusy}
+            >
+              {confirmAction === 'stop' ? 'Stop server' : 'Quit app'}
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }
@@ -2464,6 +2620,12 @@ export default function App() {
     refresh()
   }
 
+  const markOffline = () => {
+    setOnline(false)
+    setStatus(null)
+  }
+  const paused = Boolean(status?.paused)
+
   return (
     <div className="app">
       <header className="app-header">
@@ -2492,16 +2654,20 @@ export default function App() {
 
         <div className="head-right">
           <span
-            className={`runtime-chip ${online ? 'is-online' : 'is-offline'}`}
+            className={`runtime-chip ${
+              online ? (paused ? 'is-paused' : 'is-online') : 'is-offline'
+            }`}
             role="status"
             title={
               online && status
-                ? `SmartToken ${status.version} · pid ${status.runtime?.pid ?? '—'} · uptime ${fmtUptime(status.runtime?.uptime_seconds)}`
+                ? `SmartToken ${status.version} · pid ${status.runtime?.pid ?? '—'} · uptime ${fmtUptime(status.runtime?.uptime_seconds)}${paused ? ' · automation paused' : ''}`
                 : 'API server unreachable'
             }
           >
             <span className="runtime-dot" aria-hidden="true" />
-            <span className="runtime-label">{online ? 'API live' : 'API offline'}</span>
+            <span className="runtime-label">
+              {online ? (paused ? 'API paused' : 'API live') : 'API offline'}
+            </span>
           </span>
           {isDesktop && (
             <span className="runtime-chip is-desktop" title="Running inside the desktop shell (Tauri)">
@@ -2590,6 +2756,7 @@ export default function App() {
                 online={online}
                 isDesktop={isDesktop}
                 onRefresh={refresh}
+                onServerStopped={markOffline}
               />
             )}
           </>

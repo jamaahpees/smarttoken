@@ -17,6 +17,7 @@ All notable changes to this project are documented here. Format based on Keep a 
 - Provenance: ECC (MIT) patterns documented in `NOTICE`.
 - Web Guides tab: "Guides & Documentation" with an interactive workflow visualizer (coding loop, hook lifecycle, eval/impact, vault/safety), technical integration cards (MCP config, autonomous agent contract, hook profiles, CLI/vault/coexistence), copyable snippets, and guardrails summary.
 - Runtime status: `/api/v1/status` reports server `pid`, `started_at`, `uptime_seconds` and transports; header shows `API live/offline` (15s heartbeat) plus desktop-shell detection; Guides tab shows API server, Interface (web/Tauri desktop), and CLI/process-check cards.
+- Runtime controls & startup manager: Guides Runtime status adds Pause/Resume automation (`runtime_paused` meta flag; hooks, proxy and MCP retrieval return empty/fail-open while paused; manual CLI recall still works), Stop server (`POST /api/v1/runtime/stop` graceful shutdown), Quit (`/runtime/quit` + desktop `quit_app` command), and Enable/Disable start-on-login (`POST /api/v1/runtime/autostart`, default off; Windows Startup hidden `.vbs` launcher removable by disable). CLI `smarttoken runtime status|pause|resume|stop|quit` and `smarttoken startup status|enable|disable`; header chip shows `API paused` when paused.
 
 ### Changed
 

@@ -25,7 +25,7 @@ SmartToken does not train models and does not call an LLM. It stores what actual
 - **Optional LLM compaction** — `compact --model ... --budget-tokens ...` user-triggered, validator-gated, dry-run by default.
 - **Impact dashboard** — local recall telemetry charts: tokens saved vs full-library baseline, per-recall latency (p50/p95), daily p95 trend, eval-run history, estimate-labeled read-time saved, benchmark button, and `GET /api/v1/impact`.
 - **Guides & Documentation tab** — in-app technical integration guides (MCP, hooks/profiles, CLI, vault, coexistence), an interactive workflow visualizer for the coding loop, hook lifecycle, eval/impact loop, and portable vault safety flow, plus a runtime status panel (API server live/pid/uptime, web vs Tauri desktop shell, CLI process checks).
-- **Runtime status** — header `API live/offline` badge with 15s heartbeat; `GET /api/v1/status` includes `runtime.server`, `pid`, `started_at`, `uptime_seconds` and transport list.
+- **Runtime status & controls** — header `API live/paused/offline` badge with 15s heartbeat; `GET /api/v1/status` includes `runtime.server`, `pid`, `started_at`, `uptime_seconds`, transport list, `paused` and `autostart`. Guides tab can Pause/Resume automation (hooks/proxy/MCP retrieval skip while paused; manual CLI recall still works), Stop server, Quit app, and Enable/Disable start-on-login (default off; Windows Startup `.vbs` hidden launcher, removable). CLI: `smarttoken runtime status|pause|resume|stop|quit`, `smarttoken startup status|enable|disable`.
 - **Single binary** — Rust core + embedded HTTP API + local web GUI.
 
 ## Quickstart
@@ -58,6 +58,8 @@ smarttoken eval --synthetic 1000 # synthetic library benchmark
 smarttoken vault export ./vault  # portable markdown+JSON bundle with SHA-256 manifest
 smarttoken vault import ./vault  # verify hashes/secrets then merge (no deletes)
 smarttoken impact [--prune-days 30]
+smarttoken runtime status|pause|resume|stop|quit   # control running server
+smarttoken startup status|enable|disable           # auto-start on login (default off)
 smarttoken hook session-start --task "cors preflight" --budget 2000
 smarttoken hook session-end --file payload.json
 smarttoken hook pre-compact --task "cors preflight" --budget 2000
