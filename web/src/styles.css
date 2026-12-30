@@ -1545,6 +1545,12 @@ pre {
     padding: 10px 12px;
     gap: 10px;
   }
+  .runtime-chip .runtime-label {
+    display: none;
+  }
+  .runtime-chip {
+    padding: 7px;
+  }
   .tabs {
     order: 3;
     width: 100%;
@@ -2078,6 +2084,13 @@ pre {
   font-size: var(--text-lg);
 }
 
+.guides-hero-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .guide-version {
   display: inline-flex;
   align-items: center;
@@ -2089,6 +2102,198 @@ pre {
   color: #7dd3fc;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
+}
+
+.runtime-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.runtime-chip .icon {
+  color: #a78bfa;
+}
+
+.runtime-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-subtle);
+  flex: 0 0 auto;
+}
+
+.runtime-chip.is-online {
+  border-color: rgba(52, 211, 153, 0.35);
+  color: var(--success);
+}
+
+.runtime-chip.is-online .runtime-dot {
+  background: var(--success);
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
+}
+
+.runtime-chip.is-offline {
+  border-color: rgba(248, 113, 113, 0.4);
+  color: var(--danger);
+}
+
+.runtime-chip.is-offline .runtime-dot {
+  background: var(--danger);
+  box-shadow: 0 0 8px rgba(248, 113, 113, 0.55);
+}
+
+.runtime-chip.is-desktop {
+  border-color: rgba(167, 139, 250, 0.4);
+  color: #c4b5fd;
+}
+
+.runtime-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.runtime-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 13px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.runtime-card.is-online {
+  border-color: rgba(52, 211, 153, 0.28);
+}
+
+.runtime-card.is-offline {
+  border-color: rgba(248, 113, 113, 0.3);
+}
+
+.runtime-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.runtime-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.1);
+  color: #7dd3fc;
+}
+
+.runtime-card-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.runtime-card-title h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 650;
+}
+
+.runtime-card-title .muted {
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.runtime-badge {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+}
+
+.runtime-card.is-online .runtime-badge {
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.1);
+  color: var(--success);
+}
+
+.runtime-card.is-offline .runtime-badge {
+  border-color: rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.1);
+  color: var(--danger);
+}
+
+.runtime-card p {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+
+.runtime-card code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: #bae6fd;
+  font-size: 0.92em;
+}
+
+.runtime-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.runtime-meta div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.runtime-meta dt {
+  color: var(--text-subtle);
+  font-size: var(--text-2xs);
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.runtime-meta dd {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runtime-card .code-block .code {
+  font-size: 10.5px;
 }
 
 .guide-section {
@@ -2400,6 +2605,9 @@ pre {
 }
 
 @media (max-width: 960px) {
+  .runtime-grid {
+    grid-template-columns: 1fr;
+  }
   .workflow-steps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

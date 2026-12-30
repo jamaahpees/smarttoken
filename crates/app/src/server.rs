@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use axum::extract::{Path as AxPath, Query, Request, State};
 use axum::http::{header, StatusCode, Uri};
@@ -13,6 +14,19 @@ use smarttoken_core::recall::{score_route, similarity, tokenize};
 use smarttoken_core::{Graph, GraphEdge, GraphNode, RecallQuery, RouteDraft, Store};
 
 pub type AppState = Arc<Mutex<Store>>;
+
+struct ServerRuntime {
+    started_at: String,
+    started: Instant,
+}
+
+fn server_runtime() -> &'static ServerRuntime {
+    static RUNTIME: OnceLock<ServerRuntime> = OnceLock::new();
+    RUNTIME.get_or_init(|| ServerRuntime {
+        started_at: chrono::Utc::now().to_rfc3339(),
+        started: Instant::now(),
+    })
+}
 
 pub struct ApiError(pub StatusCode, pub String);
 
@@ -37,6 +51,7 @@ fn internal<E: std::fmt::Display>(e: E) -> ApiError {
 }
 
 pub fn router(state: AppState) -> Router {
+    let _ = server_runtime();
     let api = Router::new()
         .route("/status", get(status))
         .route("/routes", get(list_routes).post(create_route))
@@ -107,6 +122,7 @@ async fn status(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
             json!(routes.iter().filter(|r| r.status == s).count()),
         );
     }
+    let runtime = server_runtime();
     Ok(Json(json!({
         "name": "SmartToken",
         "version": env!("CARGO_PKG_VERSION"),
@@ -114,6 +130,13 @@ async fn status(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
         "routes": routes.len(),
         "paths": paths.len(),
         "counts": counts,
+        "runtime": {
+            "server": "running",
+            "pid": std::process::id(),
+            "started_at": runtime.started_at,
+            "uptime_seconds": runtime.started.elapsed().as_secs(),
+            "transport": ["http", "mcp-http", "gui"],
+        },
     })))
 }
 

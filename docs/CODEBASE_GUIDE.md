@@ -41,6 +41,7 @@ docs/                       PRD, techstack, guide, Context7, glossary, ADR, thre
 6. `compact_apply` clusters verified routes, writes `paths/<id>.md`, archives duplicates with `merged_into`, logs archive events.
 7. `vault export/import` exchanges markdown + JSON manifest with SHA-256 entries; import verifies all hashes, sizes, paths and secret scans before merging (skips existing ids unless `--overwrite`).
 8. `doctor` opens SQLite read-only for integrity, routes/FTS/vector drift, size and prune hints; `eval` records run history into `eval_run` for the Impact tab.
+9. `GET /api/v1/status` returns library counts plus `runtime` (`server`, `pid`, `started_at`, `uptime_seconds`, transports) for the header live badge and Guides runtime status panel. CLI commands are one-shot; long-running processes are `serve`, `proxy`, and `mcp` (stdio); the optional Tauri desktop shell is detected client-side via Tauri globals.
 
 ## Add a route
 

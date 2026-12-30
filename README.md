@@ -24,7 +24,8 @@ SmartToken does not train models and does not call an LLM. It stores what actual
 - **Pre-routing proxy** — `smarttoken proxy --upstream URL` recalls in-process (50ms budget, fail-open) before forwarding.
 - **Optional LLM compaction** — `compact --model ... --budget-tokens ...` user-triggered, validator-gated, dry-run by default.
 - **Impact dashboard** — local recall telemetry charts: tokens saved vs full-library baseline, per-recall latency (p50/p95), daily p95 trend, eval-run history, estimate-labeled read-time saved, benchmark button, and `GET /api/v1/impact`.
-- **Guides & Documentation tab** — in-app technical integration guides (MCP, hooks/profiles, CLI, vault, coexistence) and an interactive workflow visualizer for the coding loop, hook lifecycle, eval/impact loop, and portable vault safety flow.
+- **Guides & Documentation tab** — in-app technical integration guides (MCP, hooks/profiles, CLI, vault, coexistence), an interactive workflow visualizer for the coding loop, hook lifecycle, eval/impact loop, and portable vault safety flow, plus a runtime status panel (API server live/pid/uptime, web vs Tauri desktop shell, CLI process checks).
+- **Runtime status** — header `API live/offline` badge with 15s heartbeat; `GET /api/v1/status` includes `runtime.server`, `pid`, `started_at`, `uptime_seconds` and transport list.
 - **Single binary** — Rust core + embedded HTTP API + local web GUI.
 
 ## Quickstart

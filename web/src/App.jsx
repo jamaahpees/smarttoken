@@ -32,6 +32,14 @@ function fmtMs(ms) {
   return `${(v / 1000).toFixed(2)} s`
 }
 
+function fmtUptime(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0))
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
+  const h = Math.floor(s / 3600)
+  return `${h}h ${Math.floor((s % 3600) / 60)}m`
+}
+
 function axisNum(v) {
   if (v >= 10) return v.toFixed(0)
   if (v >= 1) return v.toFixed(1)
@@ -2008,7 +2016,14 @@ smarttoken vault import ./vault            # verify + merge
 smarttoken eval --gate evals/baseline.json
 smarttoken doctor`
 
-function GuidesPanel() {
+const RUNTIME_CHECK_SNIPPET = `# Windows PowerShell
+Get-Process smarttoken,smarttoken-desktop -ErrorAction SilentlyContinue
+curl http://127.0.0.1:4317/api/v1/status
+
+# CLI diagnostics (reads the local DB; no server needed)
+smarttoken doctor`
+
+function GuidesPanel({ status, online, isDesktop, onRefresh }) {
   const [workflowId, setWorkflowId] = useState('coding-loop')
   const workflow = GUIDE_WORKFLOWS.find((w) => w.id === workflowId) || GUIDE_WORKFLOWS[0]
 
@@ -2035,10 +2050,118 @@ function GuidesPanel() {
           <strong>Guides &amp; Documentation</strong>
           <span className="muted">Technical integration guides and autonomous agent workflows</span>
         </div>
-        <span className="tag guide-version">
-          <Icon name="book" size={12} /> v0.2.0
-        </span>
+        <div className="guides-hero-actions">
+          <span className="tag guide-version">
+            <Icon name="book" size={12} /> v0.2.0
+          </span>
+          <button type="button" onClick={onRefresh}>
+            <Icon name="refresh" size={13} /> Check status
+          </button>
+        </div>
       </div>
+
+      <section className="guide-section" aria-labelledby="runtime-heading">
+        <div className="section-title" id="runtime-heading">
+          <Icon name="clock" size={14} /> Runtime status
+        </div>
+        <div className="runtime-grid">
+          <article className={`runtime-card ${online ? 'is-online' : 'is-offline'}`}>
+            <div className="runtime-card-head">
+              <span className="runtime-icon">
+                <Icon name="layers" size={15} />
+              </span>
+              <div className="runtime-card-title">
+                <h3>API server</h3>
+                <span className="muted">{online ? 'Running · HTTP + GUI + /mcp' : 'Not reachable'}</span>
+              </div>
+              <span className="runtime-badge">{online ? 'LIVE' : 'DOWN'}</span>
+            </div>
+            {online && status ? (
+              <dl className="runtime-meta">
+                <div>
+                  <dt>Version</dt>
+                  <dd>{status.version}</dd>
+                </div>
+                <div>
+                  <dt>PID</dt>
+                  <dd>{status.runtime?.pid ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt>Started</dt>
+                  <dd>{status.runtime?.started_at ? fmtClock(status.runtime.started_at) : '—'}</dd>
+                </div>
+                <div>
+                  <dt>Uptime</dt>
+                  <dd>{fmtUptime(status.runtime?.uptime_seconds)}</dd>
+                </div>
+                <div>
+                  <dt>Workspace</dt>
+                  <dd title={status.root}>{shortQuery(status.root, 44)}</dd>
+                </div>
+                <div>
+                  <dt>Data</dt>
+                  <dd>
+                    {fmtInt(status.routes)} routes · {fmtInt(status.paths)} paths
+                  </dd>
+                </div>
+              </dl>
+            ) : (
+              <p className="muted">
+                Cannot reach <code>/api/v1/status</code>. Start it with <code>smarttoken serve --port 4317</code>.
+              </p>
+            )}
+            <p className="guide-footnote muted">
+              Health check from terminal: <code>curl http://127.0.0.1:4317/api/v1/status</code>
+            </p>
+          </article>
+
+          <article className={`runtime-card ${isDesktop ? 'is-online' : 'is-neutral'}`}>
+            <div className="runtime-card-head">
+              <span className="runtime-icon">
+                <Icon name="board" size={15} />
+              </span>
+              <div className="runtime-card-title">
+                <h3>Interface</h3>
+                <span className="muted">{isDesktop ? 'Desktop shell detected' : 'Web browser session'}</span>
+              </div>
+              <span className="runtime-badge">{isDesktop ? 'DESKTOP' : 'WEB'}</span>
+            </div>
+            <p className="muted">
+              {isDesktop
+                ? 'Running inside the Tauri desktop window; it still talks to the local API at 127.0.0.1:4317.'
+                : 'Running in a browser tab served by smarttoken serve. The optional Tauri shell loads the same web/dist.'}
+            </p>
+            <ul className="guide-list">
+              <li>Detected client-side via Tauri globals (<code>window.__TAURI_INTERNALS__</code>).</li>
+              <li>
+                CLI commands are one-shot; long-running processes are <code>serve</code>, <code>proxy</code>, and{' '}
+                <code>mcp</code> (stdio).
+              </li>
+            </ul>
+          </article>
+
+          <article className="runtime-card is-neutral">
+            <div className="runtime-card-head">
+              <span className="runtime-icon">
+                <Icon name="chart" size={15} />
+              </span>
+              <div className="runtime-card-title">
+                <h3>CLI &amp; processes</h3>
+                <span className="muted">On-demand commands</span>
+              </div>
+              <span className="runtime-badge">CLI</span>
+            </div>
+            <p className="muted">
+              To confirm a running process or desktop shell from the terminal, use these checks. <code>doctor</code> checks
+              local data integrity and does not require the server.
+            </p>
+            <div className="code-block">
+              <CopyButton text={RUNTIME_CHECK_SNIPPET} label="Copy process checks" />
+              <pre className="code">{RUNTIME_CHECK_SNIPPET}</pre>
+            </div>
+          </article>
+        </div>
+      </section>
 
       <section className="guide-section" aria-labelledby="workflow-heading">
         <div className="section-title" id="workflow-heading">
@@ -2291,7 +2414,10 @@ export default function App() {
   const [showToken, setShowToken] = useState(false)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
+  const [online, setOnline] = useState(false)
   const [hasToken, setHasToken] = useState(!!localStorage.getItem('smarttoken_token'))
+  const isDesktop =
+    typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__)
 
   const refresh = async () => {
     try {
@@ -2300,8 +2426,10 @@ export default function App() {
       setRoutes(rl.routes)
       setGraph(gr)
       setPaths(pl.paths || [])
+      setOnline(true)
       setErr('')
     } catch (e) {
+      setOnline(false)
       setErr(e.message)
     } finally {
       setLoading(false)
@@ -2310,6 +2438,18 @@ export default function App() {
   useEffect(() => {
     refresh()
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => {
+    const id = window.setInterval(async () => {
+      try {
+        const st = await api('/status')
+        setStatus(st)
+        setOnline(true)
+      } catch {
+        setOnline(false)
+      }
+    }, 15000)
+    return () => window.clearInterval(id)
   }, [])
 
   const onEvent = async (id, kind, evidence) => {
@@ -2351,6 +2491,24 @@ export default function App() {
         </nav>
 
         <div className="head-right">
+          <span
+            className={`runtime-chip ${online ? 'is-online' : 'is-offline'}`}
+            role="status"
+            title={
+              online && status
+                ? `SmartToken ${status.version} · pid ${status.runtime?.pid ?? '—'} · uptime ${fmtUptime(status.runtime?.uptime_seconds)}`
+                : 'API server unreachable'
+            }
+          >
+            <span className="runtime-dot" aria-hidden="true" />
+            <span className="runtime-label">{online ? 'API live' : 'API offline'}</span>
+          </span>
+          {isDesktop && (
+            <span className="runtime-chip is-desktop" title="Running inside the desktop shell (Tauri)">
+              <Icon name="layers" size={12} />
+              <span className="runtime-label">Desktop</span>
+            </span>
+          )}
           {status?.root && (
             <span className="workspace-chip" title={status.root}>
               <Icon name="folder" size={13} /> <span className="workspace-path">{status.root}</span>
@@ -2426,7 +2584,14 @@ export default function App() {
                 onOpenPath={setOpenPathId}
               />
             )}
-            {tab === 'guides' && <GuidesPanel />}
+            {tab === 'guides' && (
+              <GuidesPanel
+                status={status}
+                online={online}
+                isDesktop={isDesktop}
+                onRefresh={refresh}
+              />
+            )}
           </>
         )}
       </main>
