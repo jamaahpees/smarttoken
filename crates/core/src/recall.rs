@@ -1,10 +1,12 @@
 use std::collections::HashSet;
+use std::time::Instant;
 
 use chrono::{DateTime, Utc};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{RecallHit, RecallResult, Route};
-use crate::store::{Store, StoreError};
+use crate::store::{scan_secrets, Store, StoreError};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RecallQuery {
@@ -122,13 +124,22 @@ pub fn score_route(store: &Store, r: &Route, sim: f64) -> Result<(f64, f64, f64)
 
 impl Store {
     pub fn recall(&self, q: &RecallQuery) -> Result<RecallResult, StoreError> {
+        let started = Instant::now();
         let query_tokens = tokenize(&q.query);
         let qvec = crate::embedding::embed_text(&q.query);
         let embeddings = self.embeddings()?;
         let budget = q.budget_tokens.unwrap_or(16000).max(200);
         let limit = q.limit.unwrap_or(20).max(1);
+        let routes = self.list_routes()?;
+        // Baseline for savings: what loading every active route in the library would cost.
+        let baseline_tokens: usize = routes
+            .iter()
+            .filter(|r| r.status != "archived")
+            .map(|r| token_estimate(&route_text(r)))
+            .sum();
+        let mut candidates = 0usize;
         let mut hits: Vec<RecallHit> = vec![];
-        for r in self.list_routes()? {
+        for r in routes {
             if r.status == "archived" {
                 continue;
             }
@@ -156,6 +167,7 @@ impl Store {
             if !empty_query && sim <= 0.02 && matched.is_empty() {
                 continue;
             }
+            candidates += 1;
             let (score, success, fresh) = score_route(self, &r, sim)?;
             let tokens = token_estimate(&route_text(&r));
             let mut route = r.clone();
@@ -185,11 +197,36 @@ impl Store {
             used += h.tokens;
             packed.push(h);
         }
-        Ok(RecallResult {
+        let result = RecallResult {
             query: q.query.clone(),
             budget_tokens: budget,
             tokens_used: used,
             hits: packed,
-        })
+        };
+
+        // Local telemetry for the Impact dashboard. Never let logging break recall.
+        let latency_us = started.elapsed().as_micros().min(i64::MAX as u128) as i64;
+        let log_query = if scan_secrets(&q.query).is_some() {
+            "[redacted]".to_string()
+        } else {
+            q.query.chars().take(240).collect::<String>()
+        };
+        let _ = self.conn.execute(
+            "INSERT INTO recall_log(query, persona, tokens_used, budget_tokens, hits, candidates, baseline_tokens, latency_us, created_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                log_query,
+                q.persona.as_deref(),
+                result.tokens_used as i64,
+                result.budget_tokens as i64,
+                result.hits.len() as i64,
+                candidates as i64,
+                baseline_tokens as i64,
+                latency_us,
+                Utc::now().to_rfc3339(),
+            ],
+        );
+
+        Ok(result)
     }
 }

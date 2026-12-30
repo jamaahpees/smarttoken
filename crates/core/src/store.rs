@@ -308,6 +308,19 @@ impl Store {
              );
              CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
              CREATE TABLE IF NOT EXISTS route_vec(route_id TEXT PRIMARY KEY, vec BLOB NOT NULL);
+             CREATE TABLE IF NOT EXISTS recall_log(
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               query TEXT NOT NULL,
+               persona TEXT,
+               tokens_used INTEGER NOT NULL,
+               budget_tokens INTEGER NOT NULL,
+               hits INTEGER NOT NULL,
+               candidates INTEGER NOT NULL,
+               baseline_tokens INTEGER NOT NULL,
+               latency_us INTEGER NOT NULL,
+               created_at TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_recall_log_created ON recall_log(created_at);
              CREATE VIRTUAL TABLE IF NOT EXISTS routes_fts USING fts5(id UNINDEXED, problem_sig, body, stack);",
         )?;
         let store = Store { root, conn };

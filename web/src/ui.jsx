@@ -94,6 +94,12 @@ const ICON_PATHS = {
       <path d="M3 13l9 5 9-5" />
     </>
   ),
+  chart: (
+    <>
+      <path d="M4 20V12M10 20V5M16 20v-8M2 20h20" />
+    </>
+  ),
+  play: <path d="M7 4l13 8-13 8z" />,
 }
 
 export function Icon({ name, size = 16, className = '' }) {

@@ -7,12 +7,54 @@ const PERSONAS = ['coder', 'debugger', 'reviewer', 'planner', 'architect', 'test
 const COLORS = { draft: '#94a3b8', testing: '#fbbf24', verified: '#34d399', stale: '#f87171', archived: '#64748b', path: '#a78bfa' }
 const TABS = [
   { id: 'board', label: 'Board', icon: 'board' },
+  { id: 'impact', label: 'Impact', icon: 'chart' },
   { id: 'routes', label: 'Routes', icon: 'routes' },
   { id: 'recall', label: 'Recall', icon: 'recall' },
   { id: 'compact', label: 'Compact', icon: 'compact' },
   { id: 'universe', label: 'Universe', icon: 'universe' },
 ]
 const SAMPLE_QUERIES = ['cors preflight express', 'sqlite database is locked', 'git merge conflict lock file', 'vite env variable client']
+
+const INT_FMT = new Intl.NumberFormat('en-US')
+
+function fmtInt(n) {
+  const v = Number.isFinite(Number(n)) ? Number(n) : 0
+  return INT_FMT.format(Math.round(v))
+}
+
+function fmtMs(ms) {
+  const v = Number.isFinite(ms) ? ms : 0
+  if (v <= 0) return '0 ms'
+  if (v < 1) return `${Math.max(1, Math.round(v * 1000))} µs`
+  if (v < 100) return `${v.toFixed(1)} ms`
+  if (v < 1000) return `${Math.round(v)} ms`
+  return `${(v / 1000).toFixed(2)} s`
+}
+
+function axisNum(v) {
+  if (v >= 10) return v.toFixed(0)
+  if (v >= 1) return v.toFixed(1)
+  return v.toFixed(2)
+}
+
+function niceCeil(v) {
+  if (!(v > 0)) return 1
+  const mag = 10 ** Math.floor(Math.log10(v))
+  const norm = v / mag
+  const step = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10
+  return step * mag
+}
+
+function shortQuery(text, max = 40) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim()
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t
+}
+
+function fmtClock(ts) {
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return ts || '—'
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
 
 async function api(path, opts) {
   const headers = { 'Content-Type': 'application/json' }
@@ -1237,6 +1279,383 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
   )
 }
 
+function LatencyBars({ recalls }) {
+  const pts = recalls.slice(-10)
+  const W = 640
+  const H = 220
+  const pad = { top: 24, right: 14, bottom: 32, left: 46 }
+  const iw = W - pad.left - pad.right
+  const ih = H - pad.top - pad.bottom
+  const vals = pts.map((r) => Math.max(0, r.latency_us / 1000))
+  const maxRaw = Math.max(0.1, ...vals)
+  const maxMs = Math.max(0.1, niceCeil(maxRaw))
+  const avgMs = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : 0
+  const step = iw / Math.max(1, pts.length)
+  const barW = Math.min(30, Math.max(10, step * 0.5))
+  const yOf = (ms) => pad.top + ih - (ms / maxMs) * ih
+  const grid = [0, 0.5, 1].map((f) => maxMs * f)
+
+  return (
+    <svg
+      className="latency-svg"
+      viewBox={`0 0 ${W} ${H}`}
+      role="img"
+      aria-label={`Bar chart of recall latency for the last ${pts.length} queries. Average ${fmtMs(avgMs)}, maximum ${fmtMs(maxRaw)}.`}
+    >
+      {grid.map((g) => (
+        <g key={g}>
+          <line className="lat-grid" x1={pad.left} x2={W - pad.right} y1={yOf(g)} y2={yOf(g)} />
+          <text className="lat-axis" x={pad.left - 8} y={yOf(g) + 3.5} textAnchor="end">
+            {axisNum(g)}
+          </text>
+        </g>
+      ))}
+      <text className="lat-axis" x={pad.left - 8} y={pad.top - 10} textAnchor="end">
+        ms
+      </text>
+      {pts.map((r, i) => {
+        const ms = vals[i]
+        const h = Math.max(2, (ms / maxMs) * ih)
+        const x = pad.left + i * step + (step - barW) / 2
+        return (
+          <g key={r.id}>
+            <title>{`${shortQuery(r.query, 80)} — ${fmtMs(ms)} · ${r.hits} hit${r.hits === 1 ? '' : 's'}`}</title>
+            <rect className="lat-bar" x={x} y={pad.top + ih - h} width={barW} height={h} rx="3" />
+            <text className="lat-value" x={x + barW / 2} y={pad.top + ih - h - 5} textAnchor="middle">
+              {ms < 1 ? ms.toFixed(2) : ms.toFixed(1)}
+            </text>
+            <text className="lat-label" x={x + barW / 2} y={H - 12} textAnchor="middle">
+              #{i + 1}
+            </text>
+          </g>
+        )
+      })}
+      {pts.length > 0 && (
+        <>
+          <line className="lat-avg" x1={pad.left} x2={W - pad.right} y1={yOf(avgMs)} y2={yOf(avgMs)} />
+          <text className="lat-avg-label" x={W - pad.right} y={13} textAnchor="end">
+            avg {axisNum(avgMs)} ms
+          </text>
+        </>
+      )}
+    </svg>
+  )
+}
+
+function ImpactPanel({ routes, onNew }) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState('')
+  const [note, setNote] = useState('')
+  const [bench, setBench] = useState(null)
+  const routeCount = routes.length
+
+  const load = async () => {
+    try {
+      setErr('')
+      setData(await api('/impact'))
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeCount])
+
+  const runBenchmark = async () => {
+    if (bench) return
+    setErr('')
+    setNote('')
+    try {
+      const rl = await api('/routes')
+      const active = (rl.routes || []).filter((r) => r.status !== 'archived')
+      const ordered = [...active]
+        .sort((a, b) => (a.status === 'verified' ? 0 : 1) - (b.status === 'verified' ? 0 : 1))
+        .slice(0, 12)
+      if (ordered.length === 0) {
+        setNote('No active routes to measure yet. Create a route first.')
+        return
+      }
+      setBench({ done: 0, total: ordered.length })
+      for (let i = 0; i < ordered.length; i++) {
+        const r = ordered[i]
+        await api('/recall', {
+          method: 'POST',
+          body: JSON.stringify({
+            query: r.problem_sig,
+            persona: r.persona?.[0] || null,
+            budget_tokens: 4000,
+          }),
+        })
+        setBench({ done: i + 1, total: ordered.length })
+      }
+      await load()
+      setNote(`Measured ${ordered.length} recall queries against ${active.length} active routes (budget 4,000 tokens).`)
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setBench(null)
+    }
+  }
+
+  if (loading && !data) {
+    return (
+      <div className="loading-state" role="status">
+        <span className="spinner" aria-hidden="true" /> Loading impact report…
+      </div>
+    )
+  }
+
+  const d = data
+  const recent = d?.recent?.slice(-10) || []
+  const zeroRecalls = !d || d.recalls === 0
+  const noRoutes = !d || d.active_routes === 0
+
+  return (
+    <div className="panel impact">
+      <div className="toolbar">
+        <div className="field-grow toolbar-text">
+          <strong>Impact — context saved and recall speed</strong>
+          <span className="muted">
+            {d
+              ? `${fmtInt(d.recalls)} recalls logged (${fmtInt(d.hit_recalls)} with hits) · ${fmtInt(d.active_routes)} active routes · ${fmtInt(d.library_tokens)} library tokens · ${fmtInt(d.paths)} paths`
+              : 'Loading…'}
+          </span>
+        </div>
+        <button type="button" onClick={load} disabled={loading || !!bench}>
+          <Icon name="refresh" size={14} /> Refresh
+        </button>
+        <button type="button" className="primary" onClick={runBenchmark} disabled={!!bench || noRoutes}>
+          {bench ? (
+            <>
+              <span className="spinner" aria-hidden="true" /> Measuring {bench.done}/{bench.total}…
+            </>
+          ) : (
+            <>
+              <Icon name="play" size={13} /> Run benchmark
+            </>
+          )}
+        </button>
+      </div>
+
+      {err && (
+        <div className="alert error" role="alert">
+          <Icon name="alert" size={15} /> {err}
+        </div>
+      )}
+      {note && (
+        <div className="alert success" role="status">
+          <Icon name="check" size={15} /> {note}
+        </div>
+      )}
+
+      {zeroRecalls ? (
+        <EmptyState image="/brand/empty-recall.png" title="Measure your token savings" size="sm">
+          <p className="muted">
+            Every recall on this machine is logged locally with its token usage and latency. Run a benchmark to query your
+            current routes and see how much context SmartToken saves compared with loading the whole library.
+          </p>
+          <div className="empty-actions">
+            {noRoutes ? (
+              <button type="button" className="primary" onClick={onNew}>
+                <Icon name="plus" size={15} /> Create first route
+              </button>
+            ) : (
+              <button type="button" className="primary" onClick={runBenchmark} disabled={!!bench}>
+                {bench ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={13} />}
+                {bench ? `Measuring ${bench.done}/${bench.total}…` : `Run benchmark on ${d.active_routes} routes`}
+              </button>
+            )}
+          </div>
+        </EmptyState>
+      ) : (
+        <>
+          <div className="kpi-grid">
+            <div className="kpi-card is-accent">
+              <span className="kpi-label">Tokens saved</span>
+              <strong className="kpi-value">{fmtInt(d.tokens_saved)}</strong>
+              <span className="kpi-sub">
+                {d.savings_pct.toFixed(1)}% of baseline
+                {d.context_reduction_x > 0 ? ` · ${d.context_reduction_x.toFixed(1)}× smaller context` : ' · no hit calls yet'}
+              </span>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">Avg recall latency</span>
+              <strong className="kpi-value">{fmtMs(d.avg_latency_ms)}</strong>
+              <span className="kpi-sub">
+                p50 {fmtMs(d.p50_latency_ms)} · p95 {fmtMs(d.p95_latency_ms)} · {fmtInt(d.recalls)} recalls
+              </span>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">
+                Est. read time saved <span className="tag estimate">estimate</span>
+              </span>
+              <strong className="kpi-value">{fmtMs(d.est_read_ms_saved)}</strong>
+              <span className="kpi-sub">
+                baseline {fmtMs(d.est_read_ms_baseline)} at {fmtInt(d.assumed_tokens_per_sec)} tok/s vs measured recall{' '}
+                {fmtMs(d.est_read_ms_recall)}
+              </span>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">
+                Context lookup speedup <span className="tag estimate">estimate</span>
+              </span>
+              <strong className="kpi-value">
+                {d.est_speedup_x > 0
+                  ? `${d.est_speedup_x >= 10 ? fmtInt(d.est_speedup_x) : d.est_speedup_x.toFixed(1)}×`
+                  : '—'}
+              </strong>
+              <span className="kpi-sub">estimated library read time ÷ measured recall time</span>
+            </div>
+          </div>
+
+          <div className="chart-grid">
+            <figure className="chart-card">
+              <figcaption>
+                <div className="chart-head">
+                  <div>
+                    <h3>Context per recall</h3>
+                    <p className="muted">Tokens returned vs tokens saved against loading the full active library.</p>
+                  </div>
+                  <div className="legend">
+                    <span className="legend-item">
+                      <i style={{ background: 'var(--accent)' }} /> used
+                    </span>
+                    <span className="legend-item">
+                      <i style={{ background: 'var(--success)' }} /> saved
+                    </span>
+                  </div>
+                </div>
+              </figcaption>
+              {recent.length === 0 ? (
+                <div className="empty-state-inline">
+                  <p>No recalls logged yet.</p>
+                </div>
+              ) : (
+                <div
+                  className="savings-bars"
+                  role="img"
+                  aria-label={`Stacked bars for the last ${recent.length} recalls showing tokens used versus tokens saved against the full library. Exact values are listed in the recent recalls table below.`}
+                >
+                  {recent.map((r) => {
+                    const hit = r.hits > 0
+                    const base = Math.max(r.baseline_tokens, r.tokens_used, 1)
+                    const usedPct = hit ? Math.min(100, (r.tokens_used / base) * 100) : 0
+                    const saved = hit ? Math.max(0, r.baseline_tokens - r.tokens_used) : 0
+                    const savedPct = hit ? Math.max(0, 100 - usedPct) : 0
+                    return (
+                      <div className="savings-row" key={r.id}>
+                        <span className="savings-label" title={r.query}>
+                          {shortQuery(r.query, 34)}
+                        </span>
+                        <div className="savings-track" aria-hidden="true">
+                          {hit ? (
+                            <>
+                              <div className="savings-used" style={{ width: `${usedPct}%` }} />
+                              <div className="savings-saved" style={{ width: `${savedPct}%` }} />
+                            </>
+                          ) : (
+                            <div className="savings-miss">no match</div>
+                          )}
+                        </div>
+                        <span className="savings-value mono">
+                          {hit ? (
+                            <>
+                              {fmtInt(r.tokens_used)} / {fmtInt(r.baseline_tokens)}
+                              <span className="savings-value-sep"> saved </span>
+                              <span className="saved-pos">+{fmtInt(saved)}</span>
+                            </>
+                          ) : (
+                            <span className="muted">0 hits · {fmtMs(r.latency_us / 1000)}</span>
+                          )}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+              <p className="chart-note">
+                Each track = the full active library at that recall (used + saved). Labels show used / library · tokens
+                saved.
+              </p>
+            </figure>
+
+            <figure className="chart-card">
+              <figcaption>
+                <div className="chart-head">
+                  <div>
+                    <h3>Recall latency (measured)</h3>
+                    <p className="muted">Engine time per recall. Hover a bar for its query; exact values are in the table.</p>
+                  </div>
+                </div>
+              </figcaption>
+              <LatencyBars recalls={recent} />
+              <p className="chart-note">
+                Measured inside the store; excludes HTTP and browser overhead. Dashed line = average of the calls shown.
+              </p>
+            </figure>
+          </div>
+
+          <section aria-label="Recent recall telemetry">
+            <div className="section-title">
+              <Icon name="clock" size={14} /> Recent recalls <span className="count">{recent.length}</span>
+            </div>
+            <div className="table-wrap">
+              <table className="data-table">
+                <caption className="sr-only">Recent recall calls with token usage, savings and latency</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Query</th>
+                    <th scope="col">Persona</th>
+                    <th scope="col" className="num">Used</th>
+                    <th scope="col" className="num">Library</th>
+                    <th scope="col" className="num">Saved</th>
+                    <th scope="col" className="num">Hits</th>
+                    <th scope="col" className="num">Latency</th>
+                    <th scope="col">When</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...recent].reverse().map((r) => {
+                    const hit = r.hits > 0
+                    const saved = hit ? Math.max(0, r.baseline_tokens - r.tokens_used) : 0
+                    return (
+                      <tr key={r.id}>
+                        <td className="query-cell" title={r.query}>
+                          {shortQuery(r.query, 40)}
+                        </td>
+                        <td>{r.persona || '—'}</td>
+                        <td className="num mono">{fmtInt(r.tokens_used)}</td>
+                        <td className="num mono">{hit ? fmtInt(r.baseline_tokens) : '—'}</td>
+                        <td className="num mono saved">{hit ? `+${fmtInt(saved)}` : '0'}</td>
+                        <td className="num mono">{r.hits}</td>
+                        <td className="num mono">{fmtMs(r.latency_us / 1000)}</td>
+                        <td className="muted nowrap">{fmtClock(r.created_at)}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <p className="chart-note method">
+            <strong>Method.</strong> Token counts use the same estimator as recall (characters ÷ 4 + 16). Baseline = every
+            active route in this library at recall time; savings count only recalls that returned at least one hit. Read time
+            assumes {fmtInt(d.assumed_tokens_per_sec)} tokens/s prefill; recall latency is measured engine time (no HTTP/UI
+            overhead). Telemetry stays local in <code>.smarttoken/data/smarttoken.db</code>; queries containing secrets are
+            logged as <code>[redacted]</code>.
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
+
 function TokenDialog({ hasToken, onApply, onClose }) {
   const [value, setValue] = useState('')
   const [show, setShow] = useState(false)
@@ -1424,6 +1843,7 @@ export default function App() {
             {tab === 'board' && (
               <Board routes={routes} onEvent={onEvent} onOpen={setOpenId} onNew={() => setShowNew(true)} />
             )}
+            {tab === 'impact' && <ImpactPanel routes={routes} onNew={() => setShowNew(true)} />}
             {tab === 'routes' && (
               <RoutesPanel routes={routes} onOpen={setOpenId} onNew={() => setShowNew(true)} />
             )}

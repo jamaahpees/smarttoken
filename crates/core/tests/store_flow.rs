@@ -110,6 +110,113 @@ fn compact_merges_verified_cluster_and_archives_reversibly() {
 }
 
 #[test]
+fn impact_reports_token_savings_and_latency() {
+    let root = tmp_root("impact");
+    let store = Store::open(&root).unwrap();
+    let empty = store.impact().unwrap();
+    assert_eq!(empty.recalls, 0);
+    assert_eq!(empty.tokens_saved, 0);
+    assert_eq!(empty.avg_latency_ms, 0.0);
+    assert!(empty.avg_latency_ms.is_finite());
+    assert!(empty.daily.is_empty());
+    assert!(empty.recent.is_empty());
+
+    let a = store
+        .add_route(draft(
+            "CORS preflight fails in Express",
+            &["node", "express"],
+        ))
+        .unwrap();
+    store
+        .record_event(&a.id, "verify", None, "curl 204")
+        .unwrap();
+    let _b = store
+        .add_route(draft(
+            "SQLite database is locked during migration",
+            &["rust", "sqlite"],
+        ))
+        .unwrap();
+
+    let res = store
+        .recall(&RecallQuery {
+            query: "cors preflight express".into(),
+            budget_tokens: Some(4000),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!res.hits.is_empty());
+
+    let report = store.impact().unwrap();
+    assert_eq!(report.recalls, 1);
+    assert_eq!(report.hit_recalls, 1);
+    assert_eq!(report.active_routes, 2);
+    assert_eq!(report.verified_routes, 1);
+    assert_eq!(report.tokens_used, res.tokens_used);
+    assert!(report.library_tokens > res.tokens_used);
+    assert_eq!(report.baseline_tokens, report.library_tokens);
+    assert_eq!(
+        report.tokens_saved,
+        report.baseline_tokens - report.tokens_used
+    );
+    assert!(report.savings_pct > 0.0 && report.savings_pct < 100.0);
+    assert!(report.context_reduction_x > 1.0);
+    assert!(report.avg_latency_ms >= 0.0 && report.avg_latency_ms.is_finite());
+    assert!(report.p95_latency_ms >= report.p50_latency_ms);
+    assert!(report.est_read_ms_saved > 0.0);
+    assert_eq!(report.assumed_tokens_per_sec, 1000);
+    assert_eq!(report.recent.len(), 1);
+    assert_eq!(report.recent[0].query, "cors preflight express");
+    assert_eq!(report.recent[0].hits, res.hits.len());
+    assert_eq!(report.recent[0].candidates, res.hits.len());
+    assert_eq!(report.daily.len(), 1);
+    assert_eq!(report.daily[0].tokens_saved, report.tokens_saved);
+
+    // A recall with zero hits still counts as a call, but never as token savings.
+    let miss = store
+        .recall(&RecallQuery {
+            query: "zzzz unrelated employer payroll".into(),
+            persona: Some("security".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(miss.hits.is_empty());
+    let report2 = store.impact().unwrap();
+    assert_eq!(report2.recalls, 2);
+    assert_eq!(report2.hit_recalls, 1);
+    assert_eq!(report2.tokens_saved, report.tokens_saved);
+    assert_eq!(report2.baseline_tokens, report.baseline_tokens);
+
+    // Repeat hit accumulates totals across calls.
+    store
+        .recall(&RecallQuery {
+            query: "cors preflight express".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let report3 = store.impact().unwrap();
+    assert_eq!(report3.recalls, 3);
+    assert_eq!(report3.hit_recalls, 2);
+    assert_eq!(report3.tokens_saved, report.tokens_saved * 2);
+    assert_eq!(report3.recent.len(), 3);
+    assert_eq!(report3.daily.len(), 1);
+}
+
+#[test]
+fn recall_log_redacts_secret_queries() {
+    let root = tmp_root("impact-secret");
+    let store = Store::open(&root).unwrap();
+    let _ = store
+        .recall(&RecallQuery {
+            query: "use key sk-abcdef1234567890 to call api".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let report = store.impact().unwrap();
+    assert_eq!(report.recalls, 1);
+    assert_eq!(report.recent[0].query, "[redacted]");
+}
+
+#[test]
 fn markdown_roundtrip_rebuilds_db() {
     let root = tmp_root("rebuild");
     {

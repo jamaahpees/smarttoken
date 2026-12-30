@@ -47,6 +47,7 @@ pub fn router(state: AppState) -> Router {
         .route("/compact/apply", post(compact_apply))
         .route("/paths", get(list_paths))
         .route("/graph", get(graph))
+        .route("/impact", get(impact))
         .with_state(state.clone());
     Router::new()
         .nest("/api/v1", api)
@@ -257,6 +258,13 @@ async fn recall(
     let store = st.lock().map_err(internal)?;
     let res = store.recall(&q)?;
     Ok(Json(serde_json::to_value(res).map_err(internal)?))
+}
+
+async fn impact(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let store = st.lock().map_err(internal)?;
+    Ok(Json(
+        serde_json::to_value(store.impact()?).map_err(internal)?,
+    ))
 }
 
 async fn compact_estimate(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {

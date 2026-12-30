@@ -106,6 +106,60 @@ pub struct GraphEdge {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallLog {
+    pub id: i64,
+    pub query: String,
+    pub persona: Option<String>,
+    pub tokens_used: usize,
+    pub budget_tokens: usize,
+    pub hits: usize,
+    pub candidates: usize,
+    pub baseline_tokens: usize,
+    pub latency_us: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DailyImpact {
+    pub day: String,
+    pub recalls: usize,
+    pub tokens_used: usize,
+    pub baseline_tokens: usize,
+    pub tokens_saved: usize,
+    pub avg_latency_ms: f64,
+    pub avg_hits: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImpactReport {
+    pub routes: usize,
+    pub active_routes: usize,
+    pub verified_routes: usize,
+    pub paths: usize,
+    pub library_tokens: usize,
+    pub recalls: usize,
+    pub hit_recalls: usize,
+    pub tokens_used: usize,
+    pub baseline_tokens: usize,
+    pub tokens_saved: usize,
+    pub savings_pct: f64,
+    pub context_reduction_x: f64,
+    pub avg_tokens_used: f64,
+    pub avg_baseline_tokens: f64,
+    pub avg_hits: f64,
+    pub avg_latency_ms: f64,
+    pub p50_latency_ms: f64,
+    pub p95_latency_ms: f64,
+    pub est_read_ms_saved: f64,
+    pub est_read_ms_baseline: f64,
+    pub est_read_ms_recall: f64,
+    pub est_speedup_x: f64,
+    pub assumed_tokens_per_sec: u32,
+    pub daily: Vec<DailyImpact>,
+    pub recent: Vec<RecallLog>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Graph {
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,

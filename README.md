@@ -19,6 +19,7 @@ SmartToken does not train models and does not call an LLM. It stores what actual
 - **Eval harness** — `smarttoken eval` measures recall pass rate, precision@k, token usage, evidence loss on a golden set.
 - **Pre-routing proxy** — `smarttoken proxy --upstream URL` recalls in-process (50ms budget, fail-open) before forwarding.
 - **Optional LLM compaction** — `compact --model ... --budget-tokens ...` user-triggered, validator-gated, dry-run by default.
+- **Impact dashboard** — local recall telemetry charts: tokens saved vs full-library baseline, per-recall latency (p50/p95), estimate-labeled read-time saved, benchmark button, and `GET /api/v1/impact`.
 - **Single binary** — Rust core + embedded HTTP API + local web GUI.
 
 ## Quickstart
@@ -63,7 +64,7 @@ Agent (OpenCode / Claude Code / Codex / desktop)
 Rust core: axum + rusqlite + FTS5 + deterministic recall/score/compact
    ├─ routes/*.md + paths/*.md   source of truth (git-friendly)
    ├─ .smarttoken/data/*.db      events, scores, index (gitignored)
-   └─ web/                       React + Vite GUI (Board, Recall, Compact, Universe)
+   └─ web/                       React + Vite GUI (Board, Impact, Recall, Compact, Universe)
 ```
 
 - **Engine vs data** — engine binary is global; project data lives in `<repo>/.smarttoken/`.
