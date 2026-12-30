@@ -6,6 +6,7 @@
 **Authoring Agent:** acs
 **Status:** PENDING
 **Certified Confidence Score:** 97%
+**Confidence Score:** 97%
 **Created:** 2026-12-30 12:00 (UTC+7)
 
 ## 1. Objective & Scope
