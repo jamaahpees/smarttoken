@@ -1355,7 +1355,10 @@ pre {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background:
-    linear-gradient(180deg, rgba(7, 11, 22, 0.35), rgba(7, 11, 22, 0.78)),
+    radial-gradient(ellipse at 22% 18%, rgba(56, 189, 248, 0.16), transparent 42%),
+    radial-gradient(ellipse at 78% 26%, rgba(167, 139, 250, 0.14), transparent 45%),
+    radial-gradient(ellipse at 50% 86%, rgba(52, 211, 153, 0.08), transparent 50%),
+    linear-gradient(180deg, rgba(3, 7, 18, 0.35), rgba(3, 7, 18, 0.82)),
     url("/brand/universe-backdrop.jpg") center / cover no-repeat,
     var(--bg);
 }
@@ -1397,9 +1400,13 @@ pre {
 }
 
 .node:hover .node-core {
-  filter: brightness(1.18);
-  stroke: rgba(255, 255, 255, 0.7);
-  stroke-width: 1.5;
+  filter: brightness(1.18) saturate(1.15);
+  stroke: rgba(255, 255, 255, 0.75);
+  stroke-width: 1.6;
+}
+
+.node:hover .planet-halo {
+  opacity: 1;
 }
 
 .node-core.is-focused,
@@ -1415,13 +1422,138 @@ pre {
 .node-label {
   font-family: var(--font-sans);
   font-size: 10.5px;
-  fill: #dbe5f3;
+  fill: #e6edf7;
   paint-order: stroke;
-  stroke: rgba(7, 11, 22, 0.9);
+  stroke: rgba(3, 7, 18, 0.92);
   stroke-width: 3px;
   stroke-linejoin: round;
   pointer-events: none;
   user-select: none;
+}
+
+.node-path .node-label {
+  font-weight: 600;
+  fill: #ddd6fe;
+}
+
+.starfield,
+.orbit-system,
+.memory-core,
+.planet-halo,
+.planet-ring,
+.planet-pin-ring,
+.planet-highlight,
+.planet-moon,
+.edge,
+.core-label,
+.core-spark,
+.core-ring,
+.core-star {
+  pointer-events: none;
+}
+
+.starfield .star {
+  fill: #dbeafe;
+  animation-name: star-twinkle;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.orbit-ring {
+  fill: none;
+  stroke: rgba(125, 211, 252, 0.24);
+  stroke-width: 1.1;
+  stroke-dasharray: 2 7;
+  animation: orbit-dash 26s linear infinite;
+}
+
+.orbit-ring-1 {
+  stroke: rgba(52, 211, 153, 0.23);
+}
+
+.orbit-ring-2 {
+  stroke: rgba(167, 139, 250, 0.23);
+}
+
+.orbit-ring-3 {
+  stroke: rgba(251, 191, 36, 0.18);
+}
+
+.memory-core .core-star {
+  fill: #f0f9ff;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.9));
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: core-breathe 5s ease-in-out infinite;
+}
+
+.memory-core .core-ring {
+  fill: none;
+  stroke: rgba(125, 211, 252, 0.45);
+  stroke-width: 1.1;
+  stroke-dasharray: 3 5;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: spin 38s linear infinite;
+}
+
+.memory-core .core-spark {
+  fill: none;
+  stroke: rgba(186, 230, 253, 0.4);
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+
+.core-label {
+  fill: rgba(186, 230, 253, 0.58);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-anchor: middle;
+  user-select: none;
+}
+
+.planet-halo {
+  opacity: 0.82;
+  transition: opacity var(--duration-fast) var(--ease);
+}
+
+.node-path .planet-ring {
+  fill: none;
+  stroke-width: 1.4;
+  opacity: 0.72;
+}
+
+.planet-pin-ring {
+  fill: none;
+  stroke: #f8fafc;
+  stroke-width: 1.1;
+  stroke-dasharray: 3 4;
+  opacity: 0.72;
+}
+
+.planet-highlight {
+  fill: #ffffff;
+  opacity: 0.5;
+}
+
+.planet-moon {
+  fill: #bae6fd;
+  opacity: 0.78;
+}
+
+.edge {
+  stroke-linecap: round;
+  transition: opacity var(--duration-fast) var(--ease);
+}
+
+.edge-derived_from {
+  filter: drop-shadow(0 0 3px rgba(167, 139, 250, 0.45));
+}
+
+.edge-flow {
+  animation: dash-flow 2.8s linear infinite;
 }
 
 .legend {
@@ -1485,6 +1617,40 @@ pre {
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes star-twinkle {
+  0%,
+  100% {
+    opacity: 0.22;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes core-breathe {
+  0%,
+  100% {
+    opacity: 0.85;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes dash-flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+@keyframes orbit-dash {
+  to {
+    stroke-dashoffset: -36;
   }
 }
 

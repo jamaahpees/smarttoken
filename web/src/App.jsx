@@ -973,9 +973,60 @@ function PathPanel({ path, onClose, onOpenRoute }) {
   )
 }
 
+const UNIVERSE_W = 1100
+const UNIVERSE_H = 640
+const UNIVERSE_CX = UNIVERSE_W / 2
+const UNIVERSE_CY = UNIVERSE_H / 2
+// Orbital rings follow the Context7 d3-force guide: per-node radial targets,
+// collision radius and link distance, rendered by the app's own SVG transform.
+const UNIVERSE_RINGS = {
+  path: { rx: 140, ry: 86, order: 0 },
+  verified: { rx: 205, ry: 128, order: 1 },
+  testing: { rx: 270, ry: 170, order: 2 },
+  draft: { rx: 330, ry: 210, order: 3 },
+  stale: { rx: 385, ry: 250, order: 4 },
+  archived: { rx: 430, ry: 282, order: 5 },
+}
+
+function universeRing(n) {
+  if (n.kind === 'path') return UNIVERSE_RINGS.path
+  return UNIVERSE_RINGS[n.status] || UNIVERSE_RINGS.draft
+}
+
+function universeRadius(n) {
+  if (n.kind === 'path') return 17 + Math.min(4, (n.uses || 0) * 0.5)
+  const score = Number.isFinite(Number(n.score)) ? Math.max(0, Math.min(1, Number(n.score))) : 0
+  return 10 + Math.min(8, (n.uses || 0) * 1.3) + score * 2.5 + (n.pinned ? 1.5 : 0)
+}
+
+function universeEdgePath(a, b, kind) {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const bend = kind === 'derived_from' ? 0.2 : kind === 'merged_into' ? -0.16 : 0.075
+  const cx = (a.x + b.x) / 2 - dy * bend
+  const cy = (a.y + b.y) / 2 + dx * bend
+  return `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`
+}
+
+function makeUniverseStars() {
+  let seed = 20261230
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+  return Array.from({ length: 110 }, () => ({
+    x: Math.round(rnd() * UNIVERSE_W * 10) / 10,
+    y: Math.round(rnd() * UNIVERSE_H * 10) / 10,
+    r: Math.round((0.45 + rnd() * 1.35) * 10) / 10,
+    delay: Math.round(rnd() * 50) / 10,
+    duration: Math.round((2.4 + rnd() * 3.2) * 10) / 10,
+    opacity: Math.round((0.22 + rnd() * 0.55) * 100) / 100,
+  }))
+}
+
 function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
-  const W = 1100
-  const H = 640
+  const W = UNIVERSE_W
+  const H = UNIVERSE_H
   const [statusFilter, setStatusFilter] = useState('all')
   const [edgeFilter, setEdgeFilter] = useState('all')
   const [search, setSearch] = useState('')
@@ -1004,50 +1055,97 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
     return { nodes, edges }
   }, [graph, statusFilter, edgeFilter, search, cutoff])
 
+  const stars = useMemo(() => makeUniverseStars(), [])
+
   const layout = useMemo(() => {
-    const nodes = visible.nodes.map((n, i) => ({
+    const nodes = visible.nodes.map((n) => ({
       ...n,
-      x: W / 2 + Math.cos((i / Math.max(1, visible.nodes.length)) * Math.PI * 2) * 220 + (i % 3) * 30,
-      y: H / 2 + Math.sin((i / Math.max(1, visible.nodes.length)) * Math.PI * 2) * 180 + (i % 5) * 20,
+      ring: universeRing(n),
+      r: universeRadius(n),
+      x: UNIVERSE_CX,
+      y: UNIVERSE_CY,
     }))
+    // Seed each orbital ring evenly around its ellipse.
+    const ringGroups = new Map()
+    for (const n of nodes) {
+      const key = n.kind === 'path' ? 'path' : n.status
+      if (!ringGroups.has(key)) ringGroups.set(key, [])
+      ringGroups.get(key).push(n)
+    }
+    for (const [key, list] of ringGroups) {
+      const ring = UNIVERSE_RINGS[key] || UNIVERSE_RINGS.draft
+      list.forEach((n, i) => {
+        const angle = -Math.PI / 2 + (i / Math.max(1, list.length)) * Math.PI * 2 + ring.order * 0.37
+        n.x = UNIVERSE_CX + Math.cos(angle) * ring.rx * 0.92
+        n.y = UNIVERSE_CY + Math.sin(angle) * ring.ry * 0.92
+      })
+    }
     const idx = new Map(nodes.map((n, i) => [n.id, i]))
     const edges = visible.edges
       .filter((e) => idx.has(e.source) && idx.has(e.target))
       .map((e) => ({ ...e, a: idx.get(e.source), b: idx.get(e.target) }))
-    const k = Math.sqrt((W * H) / Math.max(1, nodes.length)) * 0.55
-    let temp = 120
-    for (let it = 0; it < 220; it++) {
+    const k = Math.sqrt((W * H) / Math.max(1, nodes.length)) * 0.45
+    let temp = 80
+    for (let it = 0; it < 260; it++) {
       for (let i = 0; i < nodes.length; i++) {
+        const ni = nodes[i]
         let fx = 0
         let fy = 0
         for (let j = 0; j < nodes.length; j++) {
           if (i === j) continue
-          const dx = nodes[i].x - nodes[j].x
-          const dy = nodes[i].y - nodes[j].y
-          const d = Math.max(12, Math.hypot(dx, dy))
-          fx += (dx / d) * ((k * k) / d)
-          fy += (dy / d) * ((k * k) / d)
+          const nj = nodes[j]
+          const dx = ni.x - nj.x
+          const dy = ni.y - nj.y
+          const d = Math.max(10, Math.hypot(dx, dy))
+          const minD = ni.r + nj.r + 20
+          if (d < minD) {
+            const push = ((minD - d) / d) * 0.9
+            fx += dx * push
+            fy += dy * push
+          }
+          const rep = ((k * k) / d) * 0.32
+          fx += (dx / d) * rep
+          fy += (dy / d) * rep
         }
         for (const e of edges) {
           if (e.a !== i && e.b !== i) continue
           const j = e.a === i ? e.b : e.a
-          const dx = nodes[i].x - nodes[j].x
-          const dy = nodes[i].y - nodes[j].y
-          const d = Math.max(12, Math.hypot(dx, dy))
-          const strength = e.kind === 'derived_from' ? 0.25 : 0.08
-          fx -= (dx / d) * d * strength
-          fy -= (dy / d) * d * strength
+          const dx = ni.x - nodes[j].x
+          const dy = ni.y - nodes[j].y
+          const d = Math.max(10, Math.hypot(dx, dy))
+          const target = e.kind === 'derived_from' ? 82 : e.kind === 'merged_into' ? 110 : 124
+          const strength = e.kind === 'derived_from' ? 0.11 : e.kind === 'merged_into' ? 0.07 : 0.025
+          const pull = (d - target) * strength
+          fx -= (dx / d) * pull
+          fy -= (dy / d) * pull
         }
-        fx += (W / 2 - nodes[i].x) * 0.015
-        fy += (H / 2 - nodes[i].y) * 0.015
+        // Radial force toward this node's planetary orbit ellipse.
+        const angle = Math.atan2(
+          (ni.y - UNIVERSE_CY) / Math.max(1, ni.ring.ry),
+          (ni.x - UNIVERSE_CX) / Math.max(1, ni.ring.rx)
+        )
+        const tx = UNIVERSE_CX + Math.cos(angle) * ni.ring.rx
+        const ty = UNIVERSE_CY + Math.sin(angle) * ni.ring.ry
+        fx += (tx - ni.x) * 0.04
+        fy += (ty - ni.y) * 0.04
+        fx += (UNIVERSE_CX - ni.x) * 0.0015
+        fy += (UNIVERSE_CY - ni.y) * 0.0015
         const len = Math.max(1, Math.hypot(fx, fy))
-        nodes[i].x = Math.min(W - 40, Math.max(40, nodes[i].x + (fx / len) * Math.min(len, temp)))
-        nodes[i].y = Math.min(H - 40, Math.max(40, nodes[i].y + (fy / len) * Math.min(len, temp)))
+        ni.x = Math.min(W - 36, Math.max(36, ni.x + (fx / len) * Math.min(len, temp)))
+        ni.y = Math.min(H - 32, Math.max(32, ni.y + (fy / len) * Math.min(len, temp)))
       }
-      temp *= 0.96
+      temp *= 0.965
     }
     return { nodes, edges }
-  }, [visible])
+  }, [visible, W, H])
+
+  const usedRings = useMemo(() => {
+    const map = new Map()
+    for (const n of layout.nodes) {
+      if (!map.has(n.ring.order)) map.set(n.ring.order, n.ring)
+    }
+    return [...map.values()].sort((a, b) => a.order - b.order)
+  }, [layout])
 
   const focusSet = useMemo(() => {
     if (!focusId) return null
@@ -1184,41 +1282,125 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
             viewBox={`0 0 ${W} ${H}`}
             preserveAspectRatio="xMidYMid meet"
             role="group"
-            aria-label={`Route memory graph with ${layout.nodes.length} nodes and ${layout.edges.length} edges`}
+            aria-label={`Planetary route memory galaxy with ${layout.nodes.length} nodes and ${layout.edges.length} edges`}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={stopDrag}
             onPointerCancel={stopDrag}
             onPointerLeave={stopDrag}
           >
-            <title>Route memory graph</title>
+            <title>Memory Universe galaxy</title>
             <desc>
-              Interactive constellation of routes and knowledge paths. Click a node to open details, or press Space to focus its
-              two-hop neighborhood. Drag to pan and scroll to zoom.
+              Live planetary map of routes and knowledge paths. Orbit rings group nodes by status; routes are planets, knowledge
+              paths are ringed planets, and usage adds moons. Click a node to open details, press Space to focus its two-hop
+              neighborhood. Drag to pan and scroll to zoom.
             </desc>
+            <defs>
+              {Object.entries(COLORS).map(([key, color]) => (
+                <React.Fragment key={key}>
+                  <radialGradient id={`planet-${key}`} cx="32%" cy="28%" r="78%">
+                    <stop offset="0%" stopColor="#ffffff" stopOpacity="0.95" />
+                    <stop offset="28%" stopColor={color} stopOpacity="1" />
+                    <stop offset="72%" stopColor={color} stopOpacity="0.78" />
+                    <stop offset="100%" stopColor="#020617" stopOpacity="0.96" />
+                  </radialGradient>
+                  <radialGradient id={`halo-${key}`}>
+                    <stop offset="0%" stopColor={color} stopOpacity="0.42" />
+                    <stop offset="55%" stopColor={color} stopOpacity="0.12" />
+                    <stop offset="100%" stopColor={color} stopOpacity="0" />
+                  </radialGradient>
+                </React.Fragment>
+              ))}
+              <radialGradient id="universe-core-glow">
+                <stop offset="0%" stopColor="#e0f2fe" stopOpacity="0.95" />
+                <stop offset="28%" stopColor="#38bdf8" stopOpacity="0.55" />
+                <stop offset="65%" stopColor="#6366f1" stopOpacity="0.18" />
+                <stop offset="100%" stopColor="#020617" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="universe-star-glow">
+                <stop offset="0%" stopColor="#bae6fd" stopOpacity="0.8" />
+                <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+              </radialGradient>
+            </defs>
             <g transform={`translate(${view.tx} ${view.ty}) scale(${view.scale})`}>
+              <g className="starfield" aria-hidden="true">
+                {stars.map((s, i) => (
+                  <circle
+                    key={i}
+                    className="star"
+                    cx={s.x}
+                    cy={s.y}
+                    r={s.r}
+                    style={{
+                      animationDelay: `${s.delay}s`,
+                      animationDuration: `${s.duration}s`,
+                      opacity: s.opacity,
+                    }}
+                  />
+                ))}
+              </g>
+              <g className="orbit-system" aria-hidden="true">
+                {usedRings.map((ring, idx) => (
+                  <ellipse
+                    key={ring.order}
+                    className={`orbit-ring orbit-ring-${idx % 4}`}
+                    cx={UNIVERSE_CX}
+                    cy={UNIVERSE_CY}
+                    rx={ring.rx}
+                    ry={ring.ry}
+                  />
+                ))}
+              </g>
+              <g className="memory-core" aria-hidden="true">
+                <circle cx={UNIVERSE_CX} cy={UNIVERSE_CY} r="96" fill="url(#universe-core-glow)" />
+                <circle cx={UNIVERSE_CX} cy={UNIVERSE_CY} r="34" fill="url(#universe-star-glow)" />
+                <circle className="core-star" cx={UNIVERSE_CX} cy={UNIVERSE_CY} r="15" />
+                <circle className="core-ring" cx={UNIVERSE_CX} cy={UNIVERSE_CY} r="28" />
+                <path
+                  className="core-spark"
+                  d={`M ${UNIVERSE_CX - 44} ${UNIVERSE_CY} H ${UNIVERSE_CX + 44} M ${UNIVERSE_CX} ${UNIVERSE_CY - 44} V ${UNIVERSE_CY + 44}`}
+                />
+                <text className="core-label" x={UNIVERSE_CX} y={UNIVERSE_CY + 66}>
+                  MEMORY CORE
+                </text>
+              </g>
               {layout.edges.map((e, i) => {
                 const a = layout.nodes[e.a]
                 const b = layout.nodes[e.b]
                 const dim = focusSet && !(focusSet.has(e.a) && focusSet.has(e.b))
+                const color =
+                  e.kind === 'derived_from' ? '#a78bfa' : e.kind === 'merged_into' ? '#f59e0b' : '#64748b'
                 return (
-                  <line
+                  <path
                     key={i}
-                    x1={a.x}
-                    y1={a.y}
-                    x2={b.x}
-                    y2={b.y}
-                    stroke={e.kind === 'derived_from' ? '#a78bfa' : e.kind === 'merged_into' ? '#f59e0b' : '#475569'}
-                    strokeWidth={e.kind === 'similar_to' ? 0.6 + e.weight * 2 : 1.4}
-                    strokeDasharray={e.kind === 'merged_into' ? '4 4' : undefined}
-                    opacity={dim ? 0.12 : 0.65}
+                    className={`edge edge-${e.kind}${e.kind === 'derived_from' ? ' edge-flow' : ''}`}
+                    d={universeEdgePath(a, b, e.kind)}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth={e.kind === 'similar_to' ? 0.7 + Math.min(1.6, e.weight || 0) : 1.5}
+                    strokeDasharray={e.kind === 'merged_into' ? '5 5' : undefined}
+                    opacity={dim ? 0.1 : e.kind === 'similar_to' ? 0.42 : 0.7}
                   />
                 )
               })}
               {layout.nodes.map((n, idx) => {
                 const dim = focusSet && !focusSet.has(idx)
                 const isPath = n.kind === 'path'
-                const radius = isPath ? 13 : 8 + Math.min(9, (n.uses || 0) * 1.5)
+                const radius = n.r
+                const color = COLORS[n.status] || '#64748b'
+                const gradientKey = COLORS[n.status] ? n.status : 'draft'
+                const tilt = ((idx * 47) % 70) - 35
+                const moons = Math.min(3, Math.max(0, Math.round(n.uses || 0)))
+                const labelBelow = n.y < 52
+                const labelOnLeft = n.x > UNIVERSE_CX + 40
+                const labelAnchor = labelBelow ? 'middle' : labelOnLeft ? 'end' : 'start'
+                const rawLabelX = labelBelow
+                  ? n.x
+                  : n.x + (labelOnLeft ? -1 : 1) * (radius + 8)
+                const labelX = Math.min(W - 8, Math.max(8, rawLabelX))
+                const labelY = labelBelow
+                  ? Math.min(H - 8, n.y + radius + 15)
+                  : Math.min(H - 8, Math.max(16, n.y + 4))
                 const open = () => {
                   if (isPath) onOpenPath(n.id)
                   else onOpenRoute(n.id)
@@ -1226,7 +1408,7 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
                 return (
                   <g
                     key={n.id}
-                    className="node"
+                    className={`node${isPath ? ' node-path' : ''}${focusId === n.id ? ' is-focused' : ''}`}
                     tabIndex={0}
                     role="button"
                     opacity={dim ? 0.16 : 1}
@@ -1252,17 +1434,60 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
                     }}
                   >
                     <title>{`${n.label} — ${n.status} — score ${Number(n.score).toFixed(3)}`}</title>
-                    <circle cx={n.x} cy={n.y} r={Math.max(15, radius + 6)} fill="transparent" />
+                    <circle cx={n.x} cy={n.y} r={Math.max(20, radius + 10)} fill="transparent" />
+                    <circle
+                      className="planet-halo"
+                      cx={n.x}
+                      cy={n.y}
+                      r={radius * 2.9}
+                      fill={`url(#halo-${gradientKey})`}
+                    />
+                    {isPath && (
+                      <ellipse
+                        className="planet-ring"
+                        cx={n.x}
+                        cy={n.y}
+                        rx={radius * 1.85}
+                        ry={radius * 0.48}
+                        transform={`rotate(${tilt} ${n.x} ${n.y})`}
+                        stroke={color}
+                      />
+                    )}
+                    {n.pinned && (
+                      <circle className="planet-pin-ring" cx={n.x} cy={n.y} r={radius + 6} />
+                    )}
                     <circle
                       className={`node-core${n.status === 'verified' ? ' node-pulse' : ''}${focusId === n.id ? ' is-focused' : ''}`}
                       cx={n.x}
                       cy={n.y}
                       r={radius}
-                      fill={COLORS[n.status] || '#64748b'}
-                      stroke={n.pinned ? '#f8fafc' : 'transparent'}
-                      strokeWidth={n.pinned ? 2 : 0}
+                      fill={`url(#planet-${gradientKey})`}
+                      stroke={color}
+                      strokeOpacity="0.9"
+                      strokeWidth={n.pinned ? 2 : 1.2}
                     />
-                    <text className="node-label" x={n.x + radius + 5} y={n.y + 4}>{n.label.slice(0, 34)}</text>
+                    <circle
+                      className="planet-highlight"
+                      cx={n.x - radius * 0.32}
+                      cy={n.y - radius * 0.34}
+                      r={Math.max(1.5, radius * 0.18)}
+                    />
+                    {Array.from({ length: moons }).map((_, mi) => {
+                      const ang = (mi / Math.max(1, moons)) * Math.PI * 2 + idx * 0.7
+                      const dist = radius + 8 + mi * 4
+                      return (
+                        <circle
+                          key={mi}
+                          className="planet-moon"
+                          cx={n.x + Math.cos(ang) * dist}
+                          cy={n.y + Math.sin(ang) * dist * 0.72}
+                          r="1.7"
+                        />
+                      )
+                    })}
+                    <text className="node-label" x={labelX} y={labelY} textAnchor={labelAnchor}>
+                      {n.label.slice(0, 34)}
+                    </text>
                   </g>
                 )
               })}
