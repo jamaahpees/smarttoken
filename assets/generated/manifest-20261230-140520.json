@@ -1,0 +1,31 @@
+{
+  "createdAt": "2026-12-30T06:05:33.201Z",
+  "request": "SmartToken memory universe graph background subtle dark constellation texture",
+  "domain": "gambar",
+  "asset_category": "website_asset",
+  "project": "SmartToken",
+  "asset_type": "background_texture",
+  "model": "nb/nanobanana-flash",
+  "prompt": "deep dark navy void with soft nebula haze, seamless-feeling wide composition, very faint sparse constellation network of tiny dim dots and thin connecting lines spreading across deep space, presented clearly in a balanced centered composition, clean isolated background suitable for smarttoken digital use, details: fine star dust, barely visible geometric lines, lots of empty dark space for overlay content, no text, lighting: very dim ambient cyan and violet tint, camera: front-facing orthographic view, sharp focus, background_texture framing, style: minimal abstract background texture, low contrast, understated, no focal point, quality: clean, subtle, professional. Avoid: text, letters, watermark, bright focal object, busy clutter, high contrast, photorealistic.",
+  "negative_prompt": "text, letters, watermark, bright focal object, busy clutter, high contrast, photorealistic",
+  "width": 1600,
+  "height": 900,
+  "batch_count": 1,
+  "layout": "single",
+  "rows": null,
+  "cols": null,
+  "output_mode": "whole",
+  "format": "original",
+  "output_dir": "D:\\coding\\SmartToken\\assets\\generated",
+  "folder_url": "file:///D:/coding/SmartToken/assets/generated/",
+  "files": [
+    {
+      "path": "D:\\coding\\SmartToken\\assets\\generated\\smarttoken_background-texture_20261230-140520_01.png",
+      "url": "file:///D:/coding/SmartToken/assets/generated/smarttoken_background-texture_20261230-140520_01.png",
+      "bytes": 931775,
+      "width": 1024,
+      "height": 1024,
+      "mime": "image/png"
+    }
+  ]
+}

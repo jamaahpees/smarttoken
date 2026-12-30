@@ -1,0 +1,31 @@
+{
+  "createdAt": "2026-12-30T06:05:20.380Z",
+  "request": "SmartToken empty state illustration compaction of many routes into one knowledge path",
+  "domain": "gambar",
+  "asset_category": "website_asset",
+  "project": "SmartToken",
+  "asset_type": "empty_state_illustration",
+  "model": "nb/nanobanana-flash",
+  "prompt": "deep dark navy void, calm, centered composition, generous negative space, several scattered dim glowing route strands gently converging and fusing into a single elegant bright violet and emerald knowledge path, presented clearly in a balanced centered composition, clean isolated background suitable for smarttoken digital use, details: delicate converging curves, small luminous nodes, faint particles, no text, no UI labels, lighting: soft violet core glow with cyan accents, camera: front-facing orthographic view, sharp focus, empty_state_illustration framing, style: minimal premium tech illustration, soft glow, geometric, clean vector-like shapes, quality: ultra sharp, clean, professional. Avoid: text, letters, watermark, busy clutter, photorealistic objects, low contrast, blurry.",
+  "negative_prompt": "text, letters, watermark, busy clutter, photorealistic objects, low contrast, blurry",
+  "width": 1200,
+  "height": 800,
+  "batch_count": 1,
+  "layout": "single",
+  "rows": null,
+  "cols": null,
+  "output_mode": "whole",
+  "format": "original",
+  "output_dir": "D:\\coding\\SmartToken\\assets\\generated",
+  "folder_url": "file:///D:/coding/SmartToken/assets/generated/",
+  "files": [
+    {
+      "path": "D:\\coding\\SmartToken\\assets\\generated\\smarttoken_empty-state-illustration_20261230-140508_01.png",
+      "url": "file:///D:/coding/SmartToken/assets/generated/smarttoken_empty-state-illustration_20261230-140508_01.png",
+      "bytes": 330945,
+      "width": 1024,
+      "height": 1024,
+      "mime": "image/png"
+    }
+  ]
+}

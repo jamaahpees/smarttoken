@@ -1,0 +1,31 @@
+{
+  "createdAt": "2026-12-30T06:05:07.972Z",
+  "request": "SmartToken empty memory universe illustration constellation of unlit route nodes",
+  "domain": "gambar",
+  "asset_category": "website_asset",
+  "project": "SmartToken",
+  "asset_type": "empty_state_illustration",
+  "model": "nb/nanobanana-flash",
+  "prompt": "deep dark navy space void with subtle nebula haze, calm, centered composition, a sparse constellation grid of dim slate nodes with one single violet-to-emerald glowing path beginning to connect three of them, presented clearly in a balanced centered composition, clean isolated background suitable for smarttoken digital use, details: faint coordinate rings, delicate connecting lines, subtle stars, no text, no UI labels, lighting: soft violet and emerald glow, low-key ambient, camera: front-facing orthographic view, sharp focus, empty_state_illustration framing, style: minimal premium tech illustration, elegant astronomical feel, geometric, clean vector-like, quality: ultra sharp, clean, professional. Avoid: text, letters, watermark, busy clutter, photorealistic planets, low contrast, blurry.",
+  "negative_prompt": "text, letters, watermark, busy clutter, photorealistic planets, low contrast, blurry",
+  "width": 1200,
+  "height": 800,
+  "batch_count": 1,
+  "layout": "single",
+  "rows": null,
+  "cols": null,
+  "output_mode": "whole",
+  "format": "original",
+  "output_dir": "D:\\coding\\SmartToken\\assets\\generated",
+  "folder_url": "file:///D:/coding/SmartToken/assets/generated/",
+  "files": [
+    {
+      "path": "D:\\coding\\SmartToken\\assets\\generated\\smarttoken_empty-state-illustration_20261230-140454_01.png",
+      "url": "file:///D:/coding/SmartToken/assets/generated/smarttoken_empty-state-illustration_20261230-140454_01.png",
+      "bytes": 880779,
+      "width": 1024,
+      "height": 1024,
+      "mime": "image/png"
+    }
+  ]
+}

@@ -1,29 +1,51 @@
 {
   "project": "SmartToken",
   "generator": "NanoBanana-Image-Generator MCP (generate_asset)",
-  "generated_at": "2026-12-29T15:02:05+08:00",
+  "generated_at": "2026-12-30T14:05:33+08:00",
   "source_dir": "assets/generated",
   "assets": [
     {
       "file": "assets/brand/logo.png",
-      "source": "assets/generated/smarttoken_app-icon_20261229-150205_01.png",
+      "web": "web/public/brand/logo.png",
+      "source": "assets/generated/smarttoken_app-icon_20261230-140342_01.png",
       "model": "nb/nanobanana-pro",
-      "size": "1024x1024",
+      "size": "512x512",
       "use": "brand logo, favicon base, Tauri icon set"
     },
     {
-      "file": "web/public/brand/empty-universe.png",
-      "source": "assets/generated/smarttoken_empty-state-universe_20261229-150241_01.png",
+      "file": "web/public/brand/empty-board.png",
+      "source": "assets/generated/smarttoken_empty-state-illustration_20261230-140354_01.png",
       "model": "nb/nanobanana-flash",
-      "size": "800x600",
+      "size": "1024x768",
+      "use": "Board and Routes empty states"
+    },
+    {
+      "file": "web/public/brand/empty-recall.png",
+      "source": "assets/generated/smarttoken_empty-state-illustration_20261230-140441_01.png",
+      "model": "nb/nanobanana-flash",
+      "size": "1024x768",
+      "use": "Recall initial empty state"
+    },
+    {
+      "file": "web/public/brand/empty-universe.png",
+      "source": "assets/generated/smarttoken_empty-state-illustration_20261230-140454_01.png",
+      "model": "nb/nanobanana-flash",
+      "size": "1024x768",
       "use": "Memory Universe empty state"
     },
     {
-      "file": "web/public/brand/empty-board.png",
-      "source": "assets/generated/smarttoken_empty-state-board_20261229-150241_01.png",
+      "file": "web/public/brand/empty-compact.png",
+      "source": "assets/generated/smarttoken_empty-state-illustration_20261230-140508_01.png",
       "model": "nb/nanobanana-flash",
-      "size": "800x600",
-      "use": "Board empty state"
+      "size": "1024x768",
+      "use": "Compact nothing-to-compact empty state"
+    },
+    {
+      "file": "web/public/brand/universe-backdrop.jpg",
+      "source": "assets/generated/smarttoken_background-texture_20261230-140520_01.png",
+      "model": "nb/nanobanana-flash",
+      "size": "1280x720",
+      "use": "Memory Universe graph panel background"
     },
     {
       "file": "assets/brand/og-banner.png",
@@ -35,7 +57,8 @@
   ],
   "icons": {
     "dir": "desktop/src-tauri/icons",
-    "files": ["32x32.png", "128x128.png", "128x128@2x.png", "icon.ico", "icon.png"]
+    "files": ["32x32.png", "128x128.png", "128x128@2x.png", "icon.ico", "icon.png"],
+    "source": "assets/brand/logo.png"
   },
   "notes": "Static brand assets only. No runtime image generation; no API keys stored."
 }

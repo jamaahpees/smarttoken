@@ -31,3 +31,4 @@ All notable changes to this project are documented here. Format based on Keep a 
 - Static file handler rejects traversal paths; test added.
 - Dependabot ignores semver-major for npm and GitHub Actions (stability).
 - Brand assets generated with NanoBanana MCP: app logo/favicon, Tauri icon set (32/128/128@2x/ico), Board and Memory Universe empty states, OG banner; provenance manifest in `assets/brand/manifest.json`.
+- GUI refresh: token-based dark design system, accessible evidence/token dialogs and route drawer, keyboard-safe board, refreshed Recall/Compact/Routes/Universe layouts, new NanoBanana empty states and universe backdrop.

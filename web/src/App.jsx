@@ -1,9 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { Drawer, EmptyState, EvidenceDialog, Icon, Modal, Pill } from './ui.jsx'
 
 const API = '/api/v1'
 const COLUMNS = ['draft', 'testing', 'verified', 'stale', 'archived']
 const PERSONAS = ['coder', 'debugger', 'reviewer', 'planner', 'architect', 'tester', 'refactorer', 'migrator', 'ops', 'security']
-const COLORS = { draft: '#94a3b8', testing: '#fbbf24', verified: '#34d399', stale: '#f87171', archived: '#475569', path: '#a78bfa' }
+const COLORS = { draft: '#94a3b8', testing: '#fbbf24', verified: '#34d399', stale: '#f87171', archived: '#64748b', path: '#a78bfa' }
+const TABS = [
+  { id: 'board', label: 'Board', icon: 'board' },
+  { id: 'routes', label: 'Routes', icon: 'routes' },
+  { id: 'recall', label: 'Recall', icon: 'recall' },
+  { id: 'compact', label: 'Compact', icon: 'compact' },
+  { id: 'universe', label: 'Universe', icon: 'universe' },
+]
+const SAMPLE_QUERIES = ['cors preflight express', 'sqlite database is locked', 'git merge conflict lock file', 'vite env variable client']
 
 async function api(path, opts) {
   const headers = { 'Content-Type': 'application/json' }
@@ -18,69 +27,168 @@ async function api(path, opts) {
   return data
 }
 
-function Pill({ children, color }) {
-  return <span className="pill" style={{ borderColor: color, color }}>{children}</span>
-}
-
-function Board({ routes, onEvent, onOpen }) {
-  const [dragId, setDragId] = useState(null)
-  const drop = async (col) => {
-    if (!dragId) return
-    const r = routes.find((x) => x.id === dragId)
-    setDragId(null)
-    if (!r || r.status === col) return
-    if (col === 'draft') return
-    let kind = col === 'verified' ? 'verify' : col === 'testing' ? 'testing' : col === 'stale' ? 'stale' : 'archive'
-    let evidence = ''
-    if (col === 'verified') {
-      evidence = window.prompt('Evidence required to verify (command + result, commit, test output):') || ''
-      if (!evidence.trim()) return
+function CopyButton({ text, label = 'Copy' }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1600)
+    } catch {
+      /* clipboard unavailable: label stays unchanged */
     }
-    await onEvent(r.id, kind, evidence)
-  }
-  if (routes.length === 0) {
-    return (
-      <div className="empty-hero">
-        <img src="/brand/empty-board.png" alt="" />
-        <h2>No routes yet</h2>
-        <p className="muted">Create your first route or run <code>smarttoken init</code> to seed examples.</p>
-      </div>
-    )
   }
   return (
-    <div className="board">
-      {COLUMNS.map((col) => {
-        const items = routes.filter((r) => r.status === col)
-        return (
-          <div key={col} className="column" onDragOver={(e) => e.preventDefault()} onDrop={() => drop(col)}>
-            <div className="column-head">
-              <span style={{ color: COLORS[col] }}>●</span> {col}
-              <span className="count">{items.length}</span>
-            </div>
-            <div className="column-body">
-              {items.map((r) => (
-                <div key={r.id} className="card" draggable onDragStart={() => setDragId(r.id)} onClick={() => onOpen(r.id)}>
-                  <div className="card-title">{r.pinned ? '★ ' : ''}{r.problem_sig}</div>
-                  <div className="card-meta">
-                    <Pill color={COLORS[col]}>{r.task_type}</Pill>
-                    {r.stack.slice(0, 3).map((s) => <span key={s} className="tag">{s}</span>)}
-                  </div>
-                </div>
-              ))}
-              {items.length === 0 && <div className="empty">drop here</div>}
-            </div>
-          </div>
-        )
-      })}
-    </div>
+    <button
+      type="button"
+      className="icon-btn"
+      onClick={copy}
+      aria-label={copied ? 'Copied' : label}
+      title={copied ? 'Copied' : label}
+    >
+      <Icon name={copied ? 'check' : 'copy'} size={14} />
+    </button>
+  )
+}
+
+function Board({ routes, onEvent, onOpen, onNew }) {
+  const [dragId, setDragId] = useState(null)
+  const [overCol, setOverCol] = useState(null)
+  const [pendingVerify, setPendingVerify] = useState(null)
+  const [error, setError] = useState('')
+
+  const drop = async (col) => {
+    const id = dragId
+    setDragId(null)
+    setOverCol(null)
+    if (!id) return
+    const route = routes.find((x) => x.id === id)
+    if (!route || route.status === col || col === 'draft') return
+    if (col === 'verified') {
+      setPendingVerify({ id, label: route.problem_sig })
+      return
+    }
+    const kind = col === 'testing' ? 'testing' : col === 'stale' ? 'stale' : 'archive'
+    try {
+      setError('')
+      await onEvent(id, kind, '')
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
+  if (routes.length === 0) {
+    return (
+      <EmptyState image="/brand/empty-board.png" title="No routes yet">
+        <p className="muted">
+          Create your first route, or seed examples with <code>smarttoken init</code>. Every route stays a draft until a real
+          verification event marks it trusted.
+        </p>
+        <div className="empty-actions">
+          <button type="button" className="primary" onClick={onNew}>
+            <Icon name="plus" size={15} /> Create first route
+          </button>
+        </div>
+      </EmptyState>
+    )
+  }
+
+  return (
+    <>
+      {error && (
+        <div className="alert error" role="alert">
+          <Icon name="alert" size={15} /> {error}
+        </div>
+      )}
+      <div className="board" role="region" aria-label="Route status board">
+        {COLUMNS.map((col) => {
+          const items = routes.filter((r) => r.status === col)
+          return (
+            <section
+              key={col}
+              className={`column${overCol === col ? ' is-over' : ''}`}
+              aria-label={`${col} routes`}
+              onDragOver={(e) => {
+                e.preventDefault()
+                if (overCol !== col) setOverCol(col)
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) {
+                  setOverCol((c) => (c === col ? null : c))
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault()
+                drop(col)
+              }}
+            >
+              <header className="column-head">
+                <span className="dot" style={{ background: COLORS[col] }} aria-hidden="true" />
+                <span className="column-title">{col}</span>
+                <span className="count">{items.length}</span>
+              </header>
+              <div className="column-body">
+                {items.map((r) => (
+                  <button
+                    type="button"
+                    key={r.id}
+                    className={`card${dragId === r.id ? ' is-dragging' : ''}`}
+                    draggable
+                    onDragStart={(e) => {
+                      setDragId(r.id)
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', r.id)
+                    }}
+                    onDragEnd={() => {
+                      setDragId(null)
+                      setOverCol(null)
+                    }}
+                    onClick={() => onOpen(r.id)}
+                  >
+                    <span className="card-title">
+                      {r.pinned && (
+                        <>
+                          <Icon name="pin" size={12} />
+                          <span className="sr-only">Pinned: </span>
+                        </>
+                      )}
+                      {r.problem_sig}
+                    </span>
+                    <span className="card-meta">
+                      <Pill color={COLORS[col]}>{r.task_type}</Pill>
+                      {r.stack.slice(0, 3).map((s) => (
+                        <span key={s} className="tag">{s}</span>
+                      ))}
+                    </span>
+                  </button>
+                ))}
+                {items.length === 0 && <div className="column-empty">Drop route here</div>}
+              </div>
+            </section>
+          )
+        })}
+      </div>
+      {pendingVerify && (
+        <EvidenceDialog
+          mode="verify"
+          routeLabel={pendingVerify.label}
+          onClose={() => setPendingVerify(null)}
+          onSubmit={(evidence) => onEvent(pendingVerify.id, 'verify', evidence)}
+        />
+      )}
+    </>
   )
 }
 
 function RouteDrawer({ id, onClose, onEvent, onSaved }) {
   const [data, setData] = useState(null)
   const [err, setErr] = useState('')
+  const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState(null)
+  const [evidenceMode, setEvidenceMode] = useState(null)
+  const [busy, setBusy] = useState('')
+  const [saving, setSaving] = useState(false)
 
   const load = async () => {
     try {
@@ -95,29 +203,50 @@ function RouteDrawer({ id, onClose, onEvent, onSaved }) {
         body: d.route.body,
         pinned: d.route.pinned,
       })
+      setErr('')
     } catch (e) {
       setErr(e.message)
+    } finally {
+      setLoading(false)
     }
   }
-  useEffect(() => { load() }, [id])
 
-  const feedback = async (kind, needEvidence) => {
-    let evidence = ''
-    if (needEvidence) {
-      evidence = window.prompt(kind === 'verify' ? 'Evidence (command + result):' : 'What failed? (evidence):') || ''
-      if (!evidence.trim()) return
-    }
+  useEffect(() => {
+    setLoading(true)
+    setData(null)
+    setEditing(false)
+    load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id])
+
+  const quickEvent = async (kind) => {
+    setBusy(kind)
     try {
-      await onEvent(id, kind, evidence)
+      setErr('')
+      await onEvent(id, kind, '')
       await load()
       onSaved()
     } catch (e) {
       setErr(e.message)
+    } finally {
+      setBusy('')
     }
   }
 
+  const submitEvidence = async (evidence) => {
+    await onEvent(id, evidenceMode, evidence)
+    await load()
+    onSaved()
+  }
+
   const save = async () => {
+    if (!form.problem_sig.trim()) {
+      setErr('Problem signature is required.')
+      return
+    }
+    setSaving(true)
     try {
+      setErr('')
       await api(`/routes/${id}`, {
         method: 'PUT',
         body: JSON.stringify({
@@ -135,85 +264,179 @@ function RouteDrawer({ id, onClose, onEvent, onSaved }) {
       onSaved()
     } catch (e) {
       setErr(e.message)
+    } finally {
+      setSaving(false)
     }
   }
 
-  if (!data) return <div className="drawer"><button onClick={onClose}>close</button><p>Loading...</p></div>
-  const r = data.route
+  const r = data?.route
   return (
-    <div className="drawer">
-      <div className="drawer-head">
-        <strong>{r.id}</strong>
-        <button onClick={onClose}>close</button>
-      </div>
-      {err && <div className="error">{err}</div>}
-      <div className="row">
-        <Pill color={COLORS[r.status]}>{r.status}</Pill>
-        <Pill color="#38bdf8">{r.scope}</Pill>
-        <span className="muted">ok {data.outcomes.ok} · fail {data.outcomes.fail}</span>
-      </div>
-      {!editing ? (
-        <>
-          <h2>{r.problem_sig}</h2>
-          <div className="meta-grid">
-            <div><label>task_type</label><span>{r.task_type}</span></div>
-            <div><label>stack</label><span>{r.stack.join(', ')}</span></div>
-            <div><label>persona</label><span>{r.persona.join(', ')}</span></div>
-            <div><label>tool_version</label><span>{r.tool_version || '-'}</span></div>
+    <>
+      <Drawer label="Route details" onClose={onClose}>
+        <div className="drawer-head">
+          <div className="drawer-heading">
+            <span className="eyebrow">Route</span>
+            <strong className="mono">{id}</strong>
           </div>
-          <label>verify_cmd</label>
-          <pre className="code">{r.verify_cmd || '-'}</pre>
-          <label>body</label>
-          <pre className="body">{r.body}</pre>
-          <div className="actions">
-            <button className="primary" onClick={() => feedback('verify', true)}>Verify + evidence</button>
-            <button onClick={() => feedback('fail', true)}>Fail</button>
-            <button onClick={() => feedback('testing', false)}>Mark testing</button>
-            <button onClick={() => feedback('stale', false)}>Mark stale</button>
-            <button onClick={() => feedback('archive', false)}>Archive</button>
-            <button onClick={() => feedback('pin', false)}>{r.pinned ? 'Pinned' : 'Pin'}</button>
-            <button onClick={() => setEditing(true)}>Edit</button>
-          </div>
-        </>
-      ) : (
-        <>
-          <label>problem_sig</label>
-          <input value={form.problem_sig} onChange={(e) => setForm({ ...form, problem_sig: e.target.value })} />
-          <label>task_type</label>
-          <input value={form.task_type} onChange={(e) => setForm({ ...form, task_type: e.target.value })} />
-          <label>stack (comma)</label>
-          <input value={form.stack} onChange={(e) => setForm({ ...form, stack: e.target.value })} />
-          <label>persona (comma)</label>
-          <input value={form.persona} onChange={(e) => setForm({ ...form, persona: e.target.value })} />
-          <label>verify_cmd</label>
-          <input value={form.verify_cmd} onChange={(e) => setForm({ ...form, verify_cmd: e.target.value })} />
-          <label>body</label>
-          <textarea rows={14} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
-          <div className="actions">
-            <button className="primary" onClick={save}>Save</button>
-            <button onClick={() => setEditing(false)}>Cancel</button>
-          </div>
-        </>
+          <button type="button" className="icon-btn" aria-label="Close route details" onClick={onClose}>
+            <Icon name="close" />
+          </button>
+        </div>
+        <div className="drawer-body">
+          {err && (
+            <div className="alert error" role="alert">
+              <Icon name="alert" size={15} /> {err}
+            </div>
+          )}
+          {loading && !data && !err && (
+            <div className="loading-state" role="status">
+              <span className="spinner" aria-hidden="true" /> Loading route…
+            </div>
+          )}
+          {data && r && (
+            <>
+              <div className="row">
+                <Pill color={COLORS[r.status]}>{r.status}</Pill>
+                <Pill color="#38bdf8">{r.scope}</Pill>
+                {r.pinned && <Pill color="#fbbf24">pinned</Pill>}
+                <span className="muted">ok {data.outcomes.ok} · fail {data.outcomes.fail}</span>
+              </div>
+              {!editing ? (
+                <>
+                  <h2>{r.problem_sig}</h2>
+                  <div className="meta-grid">
+                    <div className="meta-cell"><span className="meta-label">task type</span><span>{r.task_type}</span></div>
+                    <div className="meta-cell"><span className="meta-label">stack</span><span>{r.stack.join(', ') || '—'}</span></div>
+                    <div className="meta-cell"><span className="meta-label">persona</span><span>{r.persona.join(', ') || '—'}</span></div>
+                    <div className="meta-cell"><span className="meta-label">tool version</span><span>{r.tool_version || '—'}</span></div>
+                  </div>
+
+                  <div className="block-head">
+                    <span className="label">Verify command</span>
+                    {r.verify_cmd && <CopyButton text={r.verify_cmd} label="Copy verify command" />}
+                  </div>
+                  <pre className="code">{r.verify_cmd || '—'}</pre>
+
+                  <span className="label">Body</span>
+                  <pre className="body">{r.body || '—'}</pre>
+
+                  <div className="actions" role="group" aria-label="Route actions">
+                    <button type="button" className="primary" onClick={() => setEvidenceMode('verify')}>
+                      <Icon name="check" size={15} /> Verify + evidence
+                    </button>
+                    <button type="button" className="danger-ghost" onClick={() => setEvidenceMode('fail')}>Fail</button>
+                    <button type="button" onClick={() => quickEvent('testing')} disabled={!!busy}>
+                      {busy === 'testing' ? 'Saving…' : 'Mark testing'}
+                    </button>
+                    <button type="button" onClick={() => quickEvent('stale')} disabled={!!busy}>
+                      {busy === 'stale' ? 'Saving…' : 'Mark stale'}
+                    </button>
+                    <button type="button" onClick={() => quickEvent('archive')} disabled={!!busy}>
+                      <Icon name="archive" size={14} /> {busy === 'archive' ? 'Archiving…' : 'Archive'}
+                    </button>
+                    <button type="button" onClick={() => quickEvent('pin')} disabled={!!busy} aria-pressed={r.pinned}>
+                      <Icon name="pin" size={14} /> {r.pinned ? 'Unpin' : 'Pin'}
+                    </button>
+                    <button type="button" onClick={() => setEditing(true)}>
+                      <Icon name="edit" size={14} /> Edit
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    save()
+                  }}
+                >
+                  <h2>Edit route</h2>
+                  <div className="field">
+                    <label htmlFor="edit-problem">Problem signature <span className="req" aria-hidden="true">*</span></label>
+                    <input
+                      id="edit-problem"
+                      value={form.problem_sig}
+                      required
+                      onChange={(e) => setForm({ ...form, problem_sig: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-grid">
+                    <div className="field">
+                      <label htmlFor="edit-task">Task type</label>
+                      <input id="edit-task" value={form.task_type} onChange={(e) => setForm({ ...form, task_type: e.target.value })} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-stack">Stack <span className="muted">(comma separated)</span></label>
+                      <input id="edit-stack" value={form.stack} onChange={(e) => setForm({ ...form, stack: e.target.value })} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-persona">Persona <span className="muted">(comma separated)</span></label>
+                      <input id="edit-persona" value={form.persona} onChange={(e) => setForm({ ...form, persona: e.target.value })} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-verify">Verify command</label>
+                      <input id="edit-verify" value={form.verify_cmd} onChange={(e) => setForm({ ...form, verify_cmd: e.target.value })} />
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="edit-body">Body</label>
+                    <textarea id="edit-body" rows={14} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
+                  </div>
+                  <div className="actions">
+                    <button type="submit" className="primary" disabled={saving}>
+                      {saving ? 'Saving…' : 'Save changes'}
+                    </button>
+                    <button type="button" onClick={() => setEditing(false)} disabled={saving}>Cancel</button>
+                  </div>
+                </form>
+              )}
+
+              <div className="section-title">
+                <Icon name="clock" size={14} /> History <span className="count">{data.events.length}</span>
+              </div>
+              <div className="events">
+                {data.events.map((ev) => (
+                  <div key={ev.id} className="event">
+                    <div className="event-head">
+                      <Pill color={ev.kind === 'verify' ? '#34d399' : ev.kind === 'fail' ? '#f87171' : '#94a3b8'}>{ev.kind}</Pill>
+                      <span className="muted mono">{ev.created_at}</span>
+                    </div>
+                    {ev.evidence && <pre className="event-evidence">{ev.evidence}</pre>}
+                  </div>
+                ))}
+                {data.events.length === 0 && <span className="muted">No events yet. Verification evidence will appear here.</span>}
+              </div>
+            </>
+          )}
+        </div>
+      </Drawer>
+      {evidenceMode && (
+        <EvidenceDialog
+          mode={evidenceMode}
+          routeLabel={r?.problem_sig}
+          onClose={() => setEvidenceMode(null)}
+          onSubmit={submitEvidence}
+        />
       )}
-      <label>events</label>
-      <div className="events">
-        {data.events.map((ev) => (
-          <div key={ev.id} className="event">
-            <strong>{ev.kind}</strong> <span className="muted">{ev.created_at}</span>
-            {ev.evidence && <div>{ev.evidence}</div>}
-          </div>
-        ))}
-        {data.events.length === 0 && <span className="muted">no events yet</span>}
-      </div>
-    </div>
+    </>
   )
 }
 
 function NewRoute({ onClose, onCreated }) {
   const [f, setF] = useState({ problem_sig: '', task_type: 'bugfix', stack: '', persona: 'coder', verify_cmd: '', body: '' })
   const [err, setErr] = useState('')
-  const submit = async () => {
+  const [busy, setBusy] = useState(false)
+  const sigRef = useRef(null)
+
+  const submit = async (e) => {
+    e.preventDefault()
+    if (!f.problem_sig.trim()) {
+      setErr('Problem signature is required.')
+      sigRef.current?.focus()
+      return
+    }
+    setBusy(true)
     try {
+      setErr('')
       await api('/routes', {
         method: 'POST',
         body: JSON.stringify({
@@ -224,84 +447,301 @@ function NewRoute({ onClose, onCreated }) {
       })
       onCreated()
       onClose()
-    } catch (e) {
-      setErr(e.message)
+    } catch (e2) {
+      setErr(e2.message)
+      setBusy(false)
     }
   }
+
   return (
-    <div className="modal-bg" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>New route (draft)</h2>
-        {err && <div className="error">{err}</div>}
-        <label>problem_sig *</label>
-        <input autoFocus value={f.problem_sig} onChange={(e) => setF({ ...f, problem_sig: e.target.value })} />
-        <div className="grid2">
-          <div><label>task_type</label><input value={f.task_type} onChange={(e) => setF({ ...f, task_type: e.target.value })} /></div>
-          <div><label>stack (comma)</label><input value={f.stack} onChange={(e) => setF({ ...f, stack: e.target.value })} /></div>
+    <Modal title="New route" onClose={onClose} width={640} initialFocusRef={sigRef}>
+      <form onSubmit={submit} noValidate>
+        <p className="helper">New routes start as drafts. Add evidence later to verify them.</p>
+        {err && (
+          <div className="alert error" role="alert">
+            <Icon name="alert" size={15} /> {err}
+          </div>
+        )}
+        <div className="field">
+          <label htmlFor="new-problem">Problem signature <span className="req" aria-hidden="true">*</span></label>
+          <input
+            id="new-problem"
+            ref={sigRef}
+            value={f.problem_sig}
+            required
+            aria-required="true"
+            placeholder="Short, searchable symptom or task"
+            onChange={(e) => setF({ ...f, problem_sig: e.target.value })}
+          />
         </div>
-        <div className="grid2">
-          <div><label>persona (comma)</label><input value={f.persona} onChange={(e) => setF({ ...f, persona: e.target.value })} /></div>
-          <div><label>verify_cmd</label><input value={f.verify_cmd} onChange={(e) => setF({ ...f, verify_cmd: e.target.value })} /></div>
+        <div className="form-grid">
+          <div className="field">
+            <label htmlFor="new-task">Task type</label>
+            <input id="new-task" value={f.task_type} onChange={(e) => setF({ ...f, task_type: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="new-stack">Stack <span className="muted">(comma separated)</span></label>
+            <input id="new-stack" value={f.stack} onChange={(e) => setF({ ...f, stack: e.target.value })} placeholder="rust, sqlite" />
+          </div>
+          <div className="field">
+            <label htmlFor="new-persona">Persona <span className="muted">(comma separated)</span></label>
+            <input id="new-persona" value={f.persona} onChange={(e) => setF({ ...f, persona: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="new-verify">Verify command</label>
+            <input id="new-verify" value={f.verify_cmd} onChange={(e) => setF({ ...f, verify_cmd: e.target.value })} placeholder="cargo test -p ..." />
+          </div>
         </div>
-        <label>body</label>
-        <textarea rows={10} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} placeholder="## Gejala&#10;## Langkah&#10;## Verifikasi&#10;## Jebakan&#10;## Bukti" />
-        <div className="actions">
-          <button className="primary" onClick={submit}>Create draft</button>
-          <button onClick={onClose}>Cancel</button>
+        <div className="field">
+          <label htmlFor="new-body">Body</label>
+          <textarea
+            id="new-body"
+            rows={9}
+            value={f.body}
+            onChange={(e) => setF({ ...f, body: e.target.value })}
+            placeholder={'## Gejala\n## Langkah\n## Verifikasi\n## Jebakan\n## Bukti'}
+          />
+        </div>
+        <div className="modal-actions">
+          <button type="button" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="primary" disabled={busy}>
+            {busy ? 'Creating…' : 'Create draft'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function RoutesPanel({ routes, onOpen, onNew }) {
+  const [q, setQ] = useState('')
+  const needle = q.trim().toLowerCase()
+  const filtered = routes.filter((r) => {
+    if (!needle) return true
+    return (
+      r.problem_sig.toLowerCase().includes(needle) ||
+      r.stack.join(' ').toLowerCase().includes(needle) ||
+      r.task_type.toLowerCase().includes(needle) ||
+      r.persona.join(' ').toLowerCase().includes(needle)
+    )
+  })
+
+  if (routes.length === 0) {
+    return (
+      <EmptyState image="/brand/empty-board.png" title="Your route library is empty">
+        <p className="muted">
+          Routes capture verified problem → fix knowledge. Create one manually or run <code>smarttoken init</code> to seed examples.
+        </p>
+        <div className="empty-actions">
+          <button type="button" className="primary" onClick={onNew}>
+            <Icon name="plus" size={15} /> Create route
+          </button>
+        </div>
+      </EmptyState>
+    )
+  }
+
+  return (
+    <div className="panel">
+      <div className="toolbar">
+        <div className="field field-grow">
+          <label htmlFor="routes-filter">Search routes</label>
+          <input
+            id="routes-filter"
+            type="search"
+            value={q}
+            placeholder="Filter by symptom, stack, task type, persona…"
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </div>
+        <div className="toolbar-meta">
+          <span className="muted" role="status" aria-live="polite">
+            {filtered.length} of {routes.length} routes
+          </span>
+          {q && (
+            <button type="button" onClick={() => setQ('')}>Clear</button>
+          )}
         </div>
       </div>
+
+      {filtered.length === 0 ? (
+        <div className="empty-state-inline">
+          <Icon name="recall" size={22} />
+          <p>No routes match “{q}”.</p>
+          <button type="button" onClick={() => setQ('')}>Clear filter</button>
+        </div>
+      ) : (
+        <div className="list">
+          {filtered.map((r) => (
+            <button type="button" key={r.id} className="hit" onClick={() => onOpen(r.id)}>
+              <span className="hit-head">
+                <strong>
+                  {r.pinned && (
+                    <>
+                      <Icon name="pin" size={12} />
+                      <span className="sr-only">Pinned: </span>
+                    </>
+                  )}
+                  {r.problem_sig}
+                </strong>
+                <Pill color={COLORS[r.status]}>{r.status}</Pill>
+              </span>
+              <span className="card-meta">
+                <span className="tag">{r.task_type}</span>
+                {r.stack.map((s) => <span key={s} className="tag">{s}</span>)}
+                {r.persona.map((p) => <span key={p} className="tag match">{p}</span>)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
 
 function RecallPanel({ onOpen }) {
-  const [q, setQ] = useState('cors preflight express')
+  const [q, setQ] = useState('')
   const [persona, setPersona] = useState('')
   const [budget, setBudget] = useState(16000)
   const [res, setRes] = useState(null)
   const [err, setErr] = useState('')
-  const run = async () => {
+  const [loading, setLoading] = useState(false)
+  const inputRef = useRef(null)
+
+  const recall = async (query) => {
+    const text = (query ?? q).trim()
+    if (!text) {
+      setErr('Enter a task or symptom to recall.')
+      inputRef.current?.focus()
+      return
+    }
     setErr('')
+    setLoading(true)
     try {
-      const d = await api('/recall', { method: 'POST', body: JSON.stringify({ query: q, persona: persona || null, budget_tokens: Number(budget) }) })
+      const d = await api('/recall', {
+        method: 'POST',
+        body: JSON.stringify({ query: text, persona: persona || null, budget_tokens: Number(budget) }),
+      })
       setRes(d)
-    } catch (e) { setErr(e.message) }
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setLoading(false)
+    }
   }
+
+  const sample = (text) => {
+    setQ(text)
+    recall(text)
+  }
+
   return (
     <div className="panel">
-      <div className="recall-bar">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Describe task / symptom..." onKeyDown={(e) => e.key === 'Enter' && run()} />
-        <select value={persona} onChange={(e) => setPersona(e.target.value)}>
-          <option value="">all personas</option>
-          {PERSONAS.map((p) => <option key={p}>{p}</option>)}
-        </select>
-        <input type="number" value={budget} onChange={(e) => setBudget(e.target.value)} title="budget tokens" />
-        <button className="primary" onClick={run}>Recall</button>
-      </div>
-      {err && <div className="error">{err}</div>}
-      {res && (
-        <>
-          <div className="meter">
-            <div>tokens used <strong>{res.tokens_used}</strong> / budget {res.budget_tokens}</div>
-            <div className="meter-bar"><div style={{ width: `${Math.min(100, (res.tokens_used / res.budget_tokens) * 100)}%` }} /></div>
+      <form
+        className="toolbar"
+        onSubmit={(e) => {
+          e.preventDefault()
+          recall()
+        }}
+      >
+        <div className="field field-grow">
+          <label htmlFor="recall-query">Task or symptom</label>
+          <input
+            id="recall-query"
+            ref={inputRef}
+            value={q}
+            placeholder="Describe the task or symptom…"
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="recall-persona">Persona</label>
+          <select id="recall-persona" value={persona} onChange={(e) => setPersona(e.target.value)}>
+            <option value="">All personas</option>
+            {PERSONAS.map((p) => <option key={p}>{p}</option>)}
+          </select>
+        </div>
+        <div className="field field-budget">
+          <label htmlFor="recall-budget">Token budget</label>
+          <input
+            id="recall-budget"
+            type="number"
+            min="100"
+            step="100"
+            value={budget}
+            onChange={(e) => setBudget(e.target.value)}
+          />
+        </div>
+        <button type="submit" className="primary toolbar-submit" disabled={loading}>
+          {loading ? <span className="spinner" aria-hidden="true" /> : <Icon name="recall" size={15} />}
+          {loading ? 'Recalling…' : 'Recall'}
+        </button>
+      </form>
+
+      {err && (
+        <div className="alert error" role="alert">
+          <Icon name="alert" size={15} /> {err}
+        </div>
+      )}
+
+      {!res && !loading && (
+        <EmptyState image="/brand/empty-recall.png" title="Recall what actually worked" size="sm">
+          <p className="muted">
+            Describe a task or symptom. SmartToken ranks routes by lexical and embedding similarity, weighted by real outcomes,
+            and packs the result inside your token budget.
+          </p>
+          <div className="sample-row" aria-label="Example queries">
+            {SAMPLE_QUERIES.map((s) => (
+              <button type="button" key={s} className="chip-btn" onClick={() => sample(s)}>{s}</button>
+            ))}
           </div>
-          {res.hits.map((h) => (
-            <div key={h.route.id} className="hit" onClick={() => onOpen(h.route.id)}>
-              <div className="hit-head">
-                <strong>{h.route.problem_sig}</strong>
-                <span className="score">{h.score.toFixed(3)}</span>
-              </div>
-              <div className="card-meta">
-                <Pill color={COLORS[h.route.status]}>{h.route.status}</Pill>
-                <span className="tag">sim {h.similarity.toFixed(2)}</span>
-                <span className="tag">success {h.success_rate.toFixed(2)}</span>
-                <span className="tag">{h.tokens} tok</span>
-                {h.matched.slice(0, 5).map((m) => <span key={m} className="tag match">{m}</span>)}
-              </div>
+        </EmptyState>
+      )}
+
+      {res && (
+        <section aria-label="Recall results">
+          <div className="meter">
+            <div className="meter-head">
+              <span>
+                Tokens used <strong>{res.tokens_used}</strong> / budget {res.budget_tokens}
+              </span>
+              <span className="muted">{res.hits.length} hits</span>
             </div>
-          ))}
-          {res.hits.length === 0 && <div className="empty">no hits</div>}
-        </>
+            <div
+              className="meter-bar"
+              role="progressbar"
+              aria-label="Token budget used"
+              aria-valuemin={0}
+              aria-valuemax={res.budget_tokens}
+              aria-valuenow={Math.min(res.tokens_used, res.budget_tokens)}
+            >
+              <div style={{ width: `${Math.min(100, (res.tokens_used / Math.max(1, res.budget_tokens)) * 100)}%` }} />
+            </div>
+          </div>
+          <div className="list" style={{ marginTop: 12 }}>
+            {res.hits.map((h) => (
+              <button type="button" key={h.route.id} className="hit" onClick={() => onOpen(h.route.id)}>
+                <span className="hit-head">
+                  <strong>{h.route.problem_sig}</strong>
+                  <span className="score">{h.score.toFixed(3)}</span>
+                </span>
+                <span className="card-meta">
+                  <Pill color={COLORS[h.route.status]}>{h.route.status}</Pill>
+                  <span className="tag">sim {h.similarity.toFixed(2)}</span>
+                  <span className="tag">success {h.success_rate.toFixed(2)}</span>
+                  <span className="tag">{h.tokens} tok</span>
+                  {h.matched.slice(0, 5).map((m) => <span key={m} className="tag match">{m}</span>)}
+                </span>
+              </button>
+            ))}
+          </div>
+          {res.hits.length === 0 && (
+            <div className="empty-state-inline">
+              <Icon name="recall" size={22} />
+              <p>No routes matched that query. Try broader wording or a different persona.</p>
+            </div>
+          )}
+        </section>
       )}
     </div>
   )
@@ -311,89 +751,177 @@ function CompactPanel({ onDone, onOpen }) {
   const [est, setEst] = useState(null)
   const [applied, setApplied] = useState(null)
   const [err, setErr] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+
   const estimate = async () => {
-    try { setEst(await api('/compact/estimate')); setApplied(null); setErr('') } catch (e) { setErr(e.message) }
+    setLoading(true)
+    setErr('')
+    try {
+      setEst(await api('/compact/estimate'))
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setLoading(false)
+    }
   }
+
   const apply = async () => {
     if (!window.confirm('Apply deterministic compaction? Archived routes are kept and reversible.')) return
-    try { setApplied(await api('/compact/apply', { method: 'POST' })); setEst(await api('/compact/estimate')); onDone() } catch (e) { setErr(e.message) }
+    setBusy(true)
+    try {
+      setErr('')
+      const result = await api('/compact/apply', { method: 'POST' })
+      setApplied(result)
+      setEst(await api('/compact/estimate'))
+      onDone()
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setBusy(false)
+    }
   }
-  useEffect(() => { estimate() }, [])
+
+  useEffect(() => {
+    estimate()
+  }, [])
+
+  const canApply = est && (est.clusters.length > 0 || est.stale_ids.length > 0) && !busy
+  const empty = est && est.clusters.length === 0 && est.stale_ids.length === 0
+
   return (
     <div className="panel">
-      <div className="recall-bar">
-        <button className="primary" onClick={estimate}>Estimate (deterministic, no LLM)</button>
-        <button onClick={apply} disabled={!est || (est.clusters.length === 0 && est.stale_ids.length === 0)}>Apply compaction</button>
+      <div className="toolbar">
+        <div className="field-grow toolbar-text">
+          <strong>Deterministic compaction</strong>
+          <span className="muted">Merges duplicate verified routes into knowledge paths and archives stale drafts. No LLM involved.</span>
+        </div>
+        <button type="button" onClick={estimate} disabled={loading || busy}>
+          <Icon name="refresh" size={14} /> {loading ? 'Estimating…' : 'Re-estimate'}
+        </button>
+        <button type="button" className="primary" onClick={apply} disabled={!canApply}>
+          <Icon name="layers" size={15} /> {busy ? 'Applying…' : 'Apply compaction'}
+        </button>
       </div>
-      {err && <div className="error">{err}</div>}
+
+      {err && (
+        <div className="alert error" role="alert">
+          <Icon name="alert" size={15} /> {err}
+        </div>
+      )}
+
+      {loading && !est && (
+        <div className="loading-state" role="status">
+          <span className="spinner" aria-hidden="true" /> Estimating compaction…
+        </div>
+      )}
+
       {est && (
         <>
           <div className="stats">
-            <div><strong>{est.verified_routes}</strong><span>verified routes</span></div>
-            <div><strong>{est.draft_routes}</strong><span>draft routes</span></div>
-            <div><strong>{est.clusters.length}</strong><span>merge clusters</span></div>
-            <div><strong>{est.stale_ids.length}</strong><span>stale drafts</span></div>
-            <div><strong>{est.estimated_tokens_saved}</strong><span>est. tokens saved</span></div>
+            <div className="stat"><strong>{est.verified_routes}</strong><span>verified routes</span></div>
+            <div className="stat"><strong>{est.draft_routes}</strong><span>draft routes</span></div>
+            <div className="stat"><strong>{est.clusters.length}</strong><span>merge clusters</span></div>
+            <div className="stat"><strong>{est.stale_ids.length}</strong><span>stale drafts</span></div>
+            <div className="stat"><strong>{est.estimated_tokens_saved}</strong><span>est. tokens saved</span></div>
           </div>
-          <h3>Clusters</h3>
-          {est.clusters.map((c) => (
-            <div key={c.key} className="hit">
-              <strong>{c.task_type}</strong> · {c.stack.join(', ')} · {c.route_ids.length} routes
-              <div className="muted">canonical {c.canonical} — {c.reason}</div>
-            </div>
-          ))}
-          {est.clusters.length === 0 && <div className="muted">No verified duplicates to merge.</div>}
-          <h3>Stale drafts</h3>
-          {est.stale_ids.map((id) => <div key={id} className="muted">{id}</div>)}
-          {est.stale_ids.length === 0 && <div className="muted">None.</div>}
+
+          {empty ? (
+            <EmptyState image="/brand/empty-compact.png" title="Nothing to compact yet" size="sm">
+              <p className="muted">
+                Verified duplicates and stale drafts will show up here. Verify more routes with evidence to build merge clusters.
+              </p>
+            </EmptyState>
+          ) : (
+            <>
+              <div className="section-title"><Icon name="layers" size={14} /> Clusters <span className="count">{est.clusters.length}</span></div>
+              {est.clusters.map((c) => (
+                <div key={c.key} className="cluster-card">
+                  <div className="row">
+                    <Pill color="#a78bfa">{c.task_type}</Pill>
+                    {c.stack.map((s) => <span key={s} className="tag">{s}</span>)}
+                    <span className="muted">{c.route_ids.length} routes</span>
+                  </div>
+                  <div className="muted">Canonical <strong className="mono">{c.canonical}</strong> — {c.reason}</div>
+                </div>
+              ))}
+              {est.clusters.length === 0 && <p className="muted">No verified duplicates to merge.</p>}
+
+              <div className="section-title"><Icon name="clock" size={14} /> Stale drafts <span className="count">{est.stale_ids.length}</span></div>
+              {est.stale_ids.length === 0 ? (
+                <p className="muted">None.</p>
+              ) : (
+                <div className="row wrap">
+                  {est.stale_ids.map((id) => <span key={id} className="tag mono">{id}</span>)}
+                </div>
+              )}
+            </>
+          )}
         </>
       )}
+
       {applied && (
         <>
-          <h3>Applied</h3>
-          <div className="muted">{applied.paths_created.length} paths created, {applied.archived_ids.length + applied.stale_archived_ids.length} routes archived.</div>
+          <div className="section-title"><Icon name="check" size={14} /> Applied</div>
+          <div className="alert success" role="status">
+            <Icon name="check" size={15} /> {applied.paths_created.length} paths created,{' '}
+            {applied.archived_ids.length + applied.stale_archived_ids.length} routes archived.
+          </div>
           {applied.paths_created.map((p) => (
-            <div key={p.id} className="hit" onClick={() => onOpen(p.route_ids[0])}>
-              <strong>{p.title}</strong> <span className="tag">{p.id}</span>
-            </div>
+            <button type="button" key={p.id} className="hit" onClick={() => onOpen(p.route_ids[0])}>
+              <span className="hit-head">
+                <strong>{p.title}</strong>
+                <span className="tag mono">{p.id}</span>
+              </span>
+            </button>
           ))}
         </>
       )}
     </div>
   )
 }
-
 
 function PathPanel({ path, onClose, onOpenRoute }) {
   if (!path) return null
   return (
-    <div className="drawer">
+    <Drawer label="Knowledge path details" onClose={onClose}>
       <div className="drawer-head">
-        <strong>{path.id}</strong>
-        <button onClick={onClose}>close</button>
+        <div className="drawer-heading">
+          <span className="eyebrow">Knowledge path</span>
+          <strong className="mono">{path.id}</strong>
+        </div>
+        <button type="button" className="icon-btn" aria-label="Close path details" onClick={onClose}>
+          <Icon name="close" />
+        </button>
       </div>
-      <div className="row"><Pill color="#a78bfa">knowledge path</Pill><span className="muted">v{path.version}</span></div>
-      <h2>{path.title}</h2>
-      <div className="meta-grid">
-        <div><label>task_type</label><span>{path.task_type}</span></div>
-        <div><label>stack</label><span>{path.stack.join(', ')}</span></div>
+      <div className="drawer-body">
+        <div className="row">
+          <Pill color="#a78bfa">knowledge path</Pill>
+          <span className="muted">v{path.version}</span>
+        </div>
+        <h2>{path.title}</h2>
+        <div className="meta-grid">
+          <div className="meta-cell"><span className="meta-label">task type</span><span>{path.task_type}</span></div>
+          <div className="meta-cell"><span className="meta-label">stack</span><span>{path.stack.join(', ') || '—'}</span></div>
+        </div>
+        <span className="label">Routes</span>
+        <div className="events">
+          {path.route_ids.map((rid) => (
+            <button type="button" key={rid} className="link-row" onClick={() => onOpenRoute(rid)}>
+              <Icon name="routes" size={14} /> <span className="mono">{rid}</span>
+            </button>
+          ))}
+        </div>
+        <span className="label">Body</span>
+        <pre className="body">{path.body}</pre>
       </div>
-      <label>routes</label>
-      <div className="events">
-        {path.route_ids.map((rid) => (
-          <div key={rid} className="event" onClick={() => onOpenRoute(rid)} style={{ cursor: 'pointer' }}>
-            <strong>{rid}</strong>
-          </div>
-        ))}
-      </div>
-      <label>body</label>
-      <pre className="body">{path.body}</pre>
-    </div>
+    </Drawer>
   )
 }
 
 function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
-  const W = 1100, H = 640
+  const W = 1100
+  const H = 640
   const [statusFilter, setStatusFilter] = useState('all')
   const [edgeFilter, setEdgeFilter] = useState('all')
   const [search, setSearch] = useState('')
@@ -401,6 +929,7 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
   const [focusId, setFocusId] = useState(null)
   const [view, setView] = useState({ scale: 1, tx: 0, ty: 0 })
   const dragRef = useRef(null)
+  const canvasRef = useRef(null)
 
   const cutoff = windowDays > 0 ? Date.now() - windowDays * 86400000 : null
   const visible = useMemo(() => {
@@ -428,15 +957,19 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
       y: H / 2 + Math.sin((i / Math.max(1, visible.nodes.length)) * Math.PI * 2) * 180 + (i % 5) * 20,
     }))
     const idx = new Map(nodes.map((n, i) => [n.id, i]))
-    const edges = visible.edges.filter((e) => idx.has(e.source) && idx.has(e.target)).map((e) => ({ ...e, a: idx.get(e.source), b: idx.get(e.target) }))
+    const edges = visible.edges
+      .filter((e) => idx.has(e.source) && idx.has(e.target))
+      .map((e) => ({ ...e, a: idx.get(e.source), b: idx.get(e.target) }))
     const k = Math.sqrt((W * H) / Math.max(1, nodes.length)) * 0.55
     let temp = 120
     for (let it = 0; it < 220; it++) {
       for (let i = 0; i < nodes.length; i++) {
-        let fx = 0, fy = 0
+        let fx = 0
+        let fy = 0
         for (let j = 0; j < nodes.length; j++) {
           if (i === j) continue
-          const dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y
+          const dx = nodes[i].x - nodes[j].x
+          const dy = nodes[i].y - nodes[j].y
           const d = Math.max(12, Math.hypot(dx, dy))
           fx += (dx / d) * ((k * k) / d)
           fy += (dy / d) * ((k * k) / d)
@@ -444,7 +977,8 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
         for (const e of edges) {
           if (e.a !== i && e.b !== i) continue
           const j = e.a === i ? e.b : e.a
-          const dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y
+          const dx = nodes[i].x - nodes[j].x
+          const dy = nodes[i].y - nodes[j].y
           const d = Math.max(12, Math.hypot(dx, dy))
           const strength = e.kind === 'derived_from' ? 0.25 : 0.08
           fx -= (dx / d) * d * strength
@@ -482,85 +1016,281 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
     return set
   }, [focusId, layout])
 
-  const onWheel = (e) => {
-    e.preventDefault()
-    const factor = e.deltaY < 0 ? 1.12 : 0.89
-    setView((v) => ({ ...v, scale: Math.min(4, Math.max(0.35, v.scale * factor)) }))
+  const hasNodes = graph.nodes.length > 0
+
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const onWheel = (e) => {
+      if (!e.target.closest || !e.target.closest('svg')) return
+      e.preventDefault()
+      const factor = e.deltaY < 0 ? 1.12 : 0.89
+      setView((v) => ({ ...v, scale: Math.min(4, Math.max(0.35, v.scale * factor)) }))
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [hasNodes])
+
+  const onPointerDown = (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    if (e.target.closest && e.target.closest('.node')) return
+    dragRef.current = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty, pointerId: e.pointerId }
+    e.currentTarget.setPointerCapture?.(e.pointerId)
   }
-  const onMouseDown = (e) => { dragRef.current = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty } }
-  const onMouseMove = (e) => {
-    if (!dragRef.current) return
+  const onPointerMove = (e) => {
     const d = dragRef.current
+    if (!d || d.pointerId !== e.pointerId) return
     setView((v) => ({ ...v, tx: d.tx + (e.clientX - d.x), ty: d.ty + (e.clientY - d.y) }))
   }
   const stopDrag = () => { dragRef.current = null }
 
   const statuses = ['all', 'draft', 'testing', 'verified', 'stale', 'archived', 'path']
   const edgeKinds = ['all', 'similar_to', 'derived_from', 'merged_into']
+  const focusNode = focusId ? layout.nodes.find((n) => n.id === focusId) : null
+  // `paths` is kept in props for parity with graph payload; graph includes path nodes.
+  void paths
 
-  if (!graph.nodes.length) {
+  if (!hasNodes) {
     return (
-      <div className="empty-hero">
-        <img src="/brand/empty-universe.png" alt="" />
-        <h2>Your memory universe is empty</h2>
-        <p className="muted">Create routes and verify them. Similar routes connect automatically; compaction turns clusters into knowledge paths.</p>
-      </div>
+      <EmptyState image="/brand/empty-universe.png" title="Your memory universe is empty">
+        <p className="muted">
+          Create routes and verify them. Similar routes connect automatically; compaction turns clusters into knowledge paths.
+        </p>
+      </EmptyState>
     )
   }
 
   return (
     <div className="universe">
-      <div className="universe-bar">
-        <input placeholder="search node..." value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-          {statuses.map((s) => <option key={s} value={s}>{s === 'all' ? 'all status' : s}</option>)}
-        </select>
-        <select value={edgeFilter} onChange={(e) => setEdgeFilter(e.target.value)}>
-          {edgeKinds.map((k) => <option key={k} value={k}>{k === 'all' ? 'all edges' : k}</option>)}
-        </select>
-        <label className="slider">window: {windowDays === 0 ? 'all time' : `${windowDays}d`}
-          <input type="range" min="0" max="180" value={windowDays} onChange={(e) => setWindowDays(Number(e.target.value))} />
-        </label>
-        <button onClick={() => { setView({ scale: 1, tx: 0, ty: 0 }); setFocusId(null) }}>reset view</button>
-        {focusId && <button onClick={() => setFocusId(null)}>clear focus</button>}
+      <div className="toolbar universe-bar">
+        <div className="field field-grow">
+          <label htmlFor="universe-search">Search nodes</label>
+          <input
+            id="universe-search"
+            type="search"
+            placeholder="Search label or id…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="universe-status">Status</label>
+          <select id="universe-status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            {statuses.map((s) => <option key={s} value={s}>{s === 'all' ? 'All status' : s}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="universe-edges">Edges</label>
+          <select id="universe-edges" value={edgeFilter} onChange={(e) => setEdgeFilter(e.target.value)}>
+            {edgeKinds.map((k) => <option key={k} value={k}>{k === 'all' ? 'All edges' : k}</option>)}
+          </select>
+        </div>
+        <div className="field field-slider">
+          <label htmlFor="universe-window">
+            Time window <span className="muted">{windowDays === 0 ? 'all time' : `${windowDays}d`}</span>
+          </label>
+          <input
+            id="universe-window"
+            type="range"
+            min="0"
+            max="180"
+            value={windowDays}
+            onChange={(e) => setWindowDays(Number(e.target.value))}
+          />
+        </div>
+        <button type="button" onClick={() => { setView({ scale: 1, tx: 0, ty: 0 }); setFocusId(null) }}>
+          <Icon name="refresh" size={14} /> Reset view
+        </button>
+        {focusId && (
+          <button type="button" onClick={() => setFocusId(null)}>
+            <Icon name="close" size={14} /> Clear focus
+          </button>
+        )}
       </div>
-      {visible.nodes.length === 0 ? <div className="empty">No nodes match the filters.</div> : (
-        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" onWheel={onWheel} onMouseDown={onMouseDown} onMouseMove={onMouseMove} onMouseUp={stopDrag} onMouseLeave={stopDrag}>
-          <g transform={`translate(${view.tx} ${view.ty}) scale(${view.scale})`}>
-            {layout.edges.map((e, i) => {
-              const a = layout.nodes[e.a], b = layout.nodes[e.b]
-              const dim = focusSet && !(focusSet.has(e.a) && focusSet.has(e.b))
-              return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
-                stroke={e.kind === 'derived_from' ? '#a78bfa' : e.kind === 'merged_into' ? '#f59e0b' : '#334155'}
-                strokeWidth={e.kind === 'similar_to' ? 0.6 + e.weight * 2 : 1.4}
-                strokeDasharray={e.kind === 'merged_into' ? '4 4' : undefined} opacity={dim ? 0.12 : 0.7} />
-            })}
-            {layout.nodes.map((n) => {
-              const idx = layout.nodes.indexOf(n)
-              const dim = focusSet && !focusSet.has(idx)
-              return (
-                <g key={n.id} className="node" opacity={dim ? 0.18 : 1}
-                  onClick={(e) => { e.stopPropagation(); if (n.kind === 'path') onOpenPath(n.id); else onOpenRoute(n.id) }}
-                  onDoubleClick={(e) => { e.stopPropagation(); setFocusId(n.id) }}>
-                  <title>{n.label} — {n.status} — score {Number(n.score).toFixed(3)}</title>
-                  <circle cx={n.x} cy={n.y} r={n.kind === 'path' ? 13 : 7 + Math.min(9, n.uses * 1.5)} fill={COLORS[n.status] || '#64748b'} stroke={n.pinned ? '#fff' : focusId === n.id ? '#38bdf8' : 'transparent'} strokeWidth={2}>
-                    {n.status === 'verified' && <animate attributeName="opacity" values="1;0.55;1" dur="3s" repeatCount="indefinite" />}
-                  </circle>
-                  <text x={n.x + 11} y={n.y + 4} fontSize="10" fill="#cbd5e1">{n.label.slice(0, 34)}</text>
-                </g>
-              )
-            })}
-          </g>
-        </svg>
-      )}
-      <div className="legend">
-        {Object.entries(COLORS).map(([k, c]) => <span key={k}><i style={{ background: c }} />{k}</span>)}
-        <span><i style={{ background: '#334155' }} />similar_to</span>
-        <span><i style={{ background: '#a78bfa' }} />derived_from</span>
-        <span><i style={{ background: '#f59e0b' }} />merged_into</span>
-        <span className="muted">click = detail · double-click = focus 2 hops · wheel = zoom · drag = pan</span>
+
+      <div className="universe-canvas" ref={canvasRef}>
+        {visible.nodes.length === 0 ? (
+          <div className="empty-state-inline graph-empty">
+            <Icon name="universe" size={24} />
+            <p>No nodes match the current filters.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('')
+                setStatusFilter('all')
+                setEdgeFilter('all')
+                setWindowDays(0)
+              }}
+            >
+              Clear filters
+            </button>
+          </div>
+        ) : (
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="xMidYMid meet"
+            role="group"
+            aria-label={`Route memory graph with ${layout.nodes.length} nodes and ${layout.edges.length} edges`}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={stopDrag}
+            onPointerCancel={stopDrag}
+            onPointerLeave={stopDrag}
+          >
+            <title>Route memory graph</title>
+            <desc>
+              Interactive constellation of routes and knowledge paths. Click a node to open details, or press Space to focus its
+              two-hop neighborhood. Drag to pan and scroll to zoom.
+            </desc>
+            <g transform={`translate(${view.tx} ${view.ty}) scale(${view.scale})`}>
+              {layout.edges.map((e, i) => {
+                const a = layout.nodes[e.a]
+                const b = layout.nodes[e.b]
+                const dim = focusSet && !(focusSet.has(e.a) && focusSet.has(e.b))
+                return (
+                  <line
+                    key={i}
+                    x1={a.x}
+                    y1={a.y}
+                    x2={b.x}
+                    y2={b.y}
+                    stroke={e.kind === 'derived_from' ? '#a78bfa' : e.kind === 'merged_into' ? '#f59e0b' : '#475569'}
+                    strokeWidth={e.kind === 'similar_to' ? 0.6 + e.weight * 2 : 1.4}
+                    strokeDasharray={e.kind === 'merged_into' ? '4 4' : undefined}
+                    opacity={dim ? 0.12 : 0.65}
+                  />
+                )
+              })}
+              {layout.nodes.map((n, idx) => {
+                const dim = focusSet && !focusSet.has(idx)
+                const isPath = n.kind === 'path'
+                const radius = isPath ? 13 : 8 + Math.min(9, (n.uses || 0) * 1.5)
+                const open = () => {
+                  if (isPath) onOpenPath(n.id)
+                  else onOpenRoute(n.id)
+                }
+                return (
+                  <g
+                    key={n.id}
+                    className="node"
+                    tabIndex={0}
+                    role="button"
+                    opacity={dim ? 0.16 : 1}
+                    aria-label={`${isPath ? 'Knowledge path' : 'Route'}: ${n.label}. Status ${n.status}. Score ${Number(n.score).toFixed(3)}.`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      open()
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation()
+                      setFocusId(n.id)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        open()
+                      } else if (e.key === ' ') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        setFocusId((cur) => (cur === n.id ? null : n.id))
+                      }
+                    }}
+                  >
+                    <title>{`${n.label} — ${n.status} — score ${Number(n.score).toFixed(3)}`}</title>
+                    <circle cx={n.x} cy={n.y} r={Math.max(15, radius + 6)} fill="transparent" />
+                    <circle
+                      className={`node-core${n.status === 'verified' ? ' node-pulse' : ''}${focusId === n.id ? ' is-focused' : ''}`}
+                      cx={n.x}
+                      cy={n.y}
+                      r={radius}
+                      fill={COLORS[n.status] || '#64748b'}
+                      stroke={n.pinned ? '#f8fafc' : 'transparent'}
+                      strokeWidth={n.pinned ? 2 : 0}
+                    />
+                    <text className="node-label" x={n.x + radius + 5} y={n.y + 4}>{n.label.slice(0, 34)}</text>
+                  </g>
+                )
+              })}
+            </g>
+          </svg>
+        )}
+
+        <div className="legend">
+          {Object.entries(COLORS).map(([k, c]) => (
+            <span key={k} className="legend-item"><i style={{ background: c }} />{k}</span>
+          ))}
+          <span className="legend-item"><i className="line-swatch" style={{ background: '#475569' }} />similar_to</span>
+          <span className="legend-item"><i className="line-swatch" style={{ background: '#a78bfa' }} />derived_from</span>
+          <span className="legend-item"><i className="line-swatch dashed" style={{ background: '#f59e0b' }} />merged_into</span>
+        </div>
+      </div>
+
+      <div className="universe-foot">
+        <span className="muted">
+          <Icon name="universe" size={13} /> {layout.nodes.length} visible nodes · {layout.edges.length} edges
+          {focusNode ? ` · focus: ${focusNode.label.slice(0, 40)} (2 hops)` : ''}
+        </span>
+        <span className="muted">Click = detail · Double-click or Space = focus 2 hops · Wheel = zoom · Drag = pan · Tab = cycle nodes</span>
       </div>
     </div>
+  )
+}
+
+function TokenDialog({ hasToken, onApply, onClose }) {
+  const [value, setValue] = useState('')
+  const [show, setShow] = useState(false)
+  const inputRef = useRef(null)
+
+  const save = (clear = false) => {
+    onApply(clear ? '' : value.trim())
+    onClose()
+  }
+
+  return (
+    <Modal title="API bearer token" onClose={onClose} width={460} initialFocusRef={inputRef}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          save(false)
+        }}
+      >
+        <p className="helper">
+          Only needed when the server sets <code>SMARTTOKEN_TOKEN</code>. Stored in this browser&apos;s localStorage only.
+        </p>
+        <div className="field">
+          <label htmlFor="token-input">Bearer token</label>
+          <div className="input-row">
+            <input
+              id="token-input"
+              ref={inputRef}
+              type={show ? 'text' : 'password'}
+              autoComplete="off"
+              spellCheck="false"
+              value={value}
+              placeholder={hasToken ? 'Enter a new token to replace…' : 'Paste token…'}
+              aria-describedby="token-help"
+              onChange={(e) => setValue(e.target.value)}
+            />
+            <button type="button" onClick={() => setShow((s) => !s)} aria-pressed={show}>
+              {show ? 'Hide' : 'Show'}
+            </button>
+          </div>
+          <span id="token-help" className="helper">
+            Status: {hasToken ? 'token stored in this browser' : 'no token stored'}.
+          </span>
+        </div>
+        <div className="modal-actions">
+          {hasToken && (
+            <button type="button" onClick={() => save(true)} disabled={false}>
+              Clear token
+            </button>
+          )}
+          <button type="button" onClick={onClose}>Cancel</button>
+          <button type="submit" className="primary">Save token</button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 
@@ -573,19 +1303,10 @@ export default function App() {
   const [paths, setPaths] = useState([])
   const [openPathId, setOpenPathId] = useState(null)
   const [showNew, setShowNew] = useState(false)
+  const [showToken, setShowToken] = useState(false)
   const [err, setErr] = useState('')
-  const [q, setQ] = useState('')
+  const [loading, setLoading] = useState(true)
   const [hasToken, setHasToken] = useState(!!localStorage.getItem('smarttoken_token'))
-
-  const setToken = () => {
-    const cur = localStorage.getItem('smarttoken_token') || ''
-    const next = window.prompt('API bearer token (empty to clear):', cur)
-    if (next === null) return
-    if (next.trim()) localStorage.setItem('smarttoken_token', next.trim())
-    else localStorage.removeItem('smarttoken_token')
-    setHasToken(!!next.trim())
-    refresh()
-  }
 
   const refresh = async () => {
     try {
@@ -595,70 +1316,149 @@ export default function App() {
       setGraph(gr)
       setPaths(pl.paths || [])
       setErr('')
-    } catch (e) { setErr(e.message) }
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setLoading(false)
+    }
   }
-  useEffect(() => { refresh() }, [])
+  useEffect(() => {
+    refresh()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const onEvent = async (id, kind, evidence) => {
     await api(`/routes/${id}/events`, { method: 'POST', body: JSON.stringify({ kind, evidence }) })
     await refresh()
   }
 
-  const filtered = routes.filter((r) => {
-    const s = q.toLowerCase()
-    return !s || r.problem_sig.toLowerCase().includes(s) || r.stack.join(' ').toLowerCase().includes(s) || r.task_type.toLowerCase().includes(s)
-  })
+  const applyToken = (next) => {
+    if (next) localStorage.setItem('smarttoken_token', next)
+    else localStorage.removeItem('smarttoken_token')
+    setHasToken(!!next)
+    refresh()
+  }
 
   return (
     <div className="app">
-      <header>
-        <div className="brand"><img src="/brand/logo.png" alt="" className="brand-logo" />SmartToken <span>route memory</span></div>
-        <nav>
-          {['board', 'routes', 'recall', 'compact', 'universe'].map((t) => (
-            <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>
+      <header className="app-header">
+        <div className="brand">
+          <img src="/brand/logo.png" alt="" width="36" height="36" className="brand-logo" />
+          <div className="brand-text">
+            <span className="brand-name">SmartToken</span>
+            <span className="brand-sub">Route memory</span>
+          </div>
+        </div>
+
+        <nav className="tabs" aria-label="Primary">
+          {TABS.map((t) => (
+            <button
+              type="button"
+              key={t.id}
+              className={`tab${tab === t.id ? ' active' : ''}`}
+              aria-current={tab === t.id ? 'page' : undefined}
+              onClick={() => setTab(t.id)}
+            >
+              <Icon name={t.icon} size={15} />
+              <span>{t.label}</span>
+            </button>
           ))}
         </nav>
+
         <div className="head-right">
-          {status && <span className="muted">{status.root}</span>}
-          <button onClick={setToken} title="Set API bearer token">{hasToken ? 'token ✓' : 'token'}</button>
-          <button className="primary" onClick={() => setShowNew(true)}>+ route</button>
+          {status?.root && (
+            <span className="workspace-chip" title={status.root}>
+              <Icon name="folder" size={13} /> <span className="workspace-path">{status.root}</span>
+            </span>
+          )}
+          <button
+            type="button"
+            className="token-btn"
+            onClick={() => setShowToken(true)}
+            aria-label={`API bearer token, ${hasToken ? 'configured' : 'not configured'}`}
+            title="Set API bearer token"
+          >
+            <Icon name="key" size={14} />
+            <span className="token-label">Token</span>
+            <span className={`token-dot${hasToken ? ' on' : ''}`} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => setShowNew(true)}
+          >
+            <Icon name="plus" size={15} /> <span>New route</span>
+          </button>
         </div>
       </header>
-      {err && <div className="error">{err}</div>}
-      {status && (
-        <div className="statusbar">
-          <span>{status.routes} routes</span>
-          <span>{status.paths} paths</span>
-          {COLUMNS.map((c) => <span key={c}><i style={{ background: COLORS[c] }} />{c} {status.counts[c] ?? 0}</span>)}
+
+      {err && (
+        <div className="alert error app-alert" role="alert">
+          <Icon name="alert" size={15} /> <span className="alert-text">{err}</span>
+          <button type="button" className="icon-btn ghost" aria-label="Dismiss error" onClick={() => setErr('')}>
+            <Icon name="close" size={14} />
+          </button>
         </div>
       )}
-      <main>
-        {tab === 'board' && <Board routes={routes} onEvent={onEvent} onOpen={setOpenId} />}
-        {tab === 'routes' && (
-          <div className="panel">
-            <input className="search" placeholder="filter routes..." value={q} onChange={(e) => setQ(e.target.value)} />
-            {filtered.map((r) => (
-              <div key={r.id} className="hit" onClick={() => setOpenId(r.id)}>
-                <div className="hit-head">
-                  <strong>{r.pinned ? '★ ' : ''}{r.problem_sig}</strong>
-                  <Pill color={COLORS[r.status]}>{r.status}</Pill>
-                </div>
-                <div className="card-meta">
-                  <span className="tag">{r.task_type}</span>
-                  {r.stack.map((s) => <span key={s} className="tag">{s}</span>)}
-                  {r.persona.map((p) => <span key={p} className="tag match">{p}</span>)}
-                </div>
-              </div>
-            ))}
+
+      {status && (
+        <div className="statusbar" role="status" aria-live="polite">
+          <span className="stat-chip"><strong>{status.routes}</strong> routes</span>
+          <span className="stat-chip"><strong>{status.paths}</strong> paths</span>
+          {COLUMNS.map((c) => (
+            <span key={c} className="stat-chip">
+              <i style={{ background: COLORS[c] }} aria-hidden="true" />
+              {c} <strong>{status.counts[c] ?? 0}</strong>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <main aria-busy={loading}>
+        {loading ? (
+          <div className="loading-state" role="status">
+            <span className="spinner" aria-hidden="true" /> Loading route memory…
           </div>
+        ) : (
+          <>
+            {tab === 'board' && (
+              <Board routes={routes} onEvent={onEvent} onOpen={setOpenId} onNew={() => setShowNew(true)} />
+            )}
+            {tab === 'routes' && (
+              <RoutesPanel routes={routes} onOpen={setOpenId} onNew={() => setShowNew(true)} />
+            )}
+            {tab === 'recall' && <RecallPanel onOpen={setOpenId} />}
+            {tab === 'compact' && <CompactPanel onDone={refresh} onOpen={setOpenId} />}
+            {tab === 'universe' && (
+              <Universe
+                graph={graph}
+                paths={paths}
+                onOpenRoute={(id) => {
+                  setOpenPathId(null)
+                  setOpenId(id)
+                }}
+                onOpenPath={setOpenPathId}
+              />
+            )}
+          </>
         )}
-        {tab === 'recall' && <RecallPanel onOpen={setOpenId} />}
-        {tab === 'compact' && <CompactPanel onDone={refresh} onOpen={setOpenId} />}
-        {tab === 'universe' && <Universe graph={graph} paths={paths} onOpenRoute={(id) => { setOpenPathId(null); setOpenId(id) }} onOpenPath={setOpenPathId} />}
       </main>
+
       {openId && <RouteDrawer id={openId} onClose={() => setOpenId(null)} onEvent={onEvent} onSaved={refresh} />}
-      {openPathId && <PathPanel path={paths.find((p) => p.id === openPathId)} onClose={() => setOpenPathId(null)} onOpenRoute={(rid) => { setOpenPathId(null); setOpenId(rid) }} />}
+      {openPathId && (
+        <PathPanel
+          path={paths.find((p) => p.id === openPathId)}
+          onClose={() => setOpenPathId(null)}
+          onOpenRoute={(rid) => {
+            setOpenPathId(null)
+            setOpenId(rid)
+          }}
+        />
+      )}
       {showNew && <NewRoute onClose={() => setShowNew(false)} onCreated={refresh} />}
+      {showToken && (
+        <TokenDialog hasToken={hasToken} onApply={applyToken} onClose={() => setShowToken(false)} />
+      )}
     </div>
   )
 }
