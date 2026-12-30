@@ -2,12 +2,51 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::embedding::{EMBED_DIMS, EMBED_MODEL_ID};
 use crate::hash::sha256_hex;
-use crate::model::{EvalRun, EvalRunRecord, Event, KnowledgePath, Route, RouteDraft, RouteStats};
+use crate::model::{
+    EvalRun, EvalRunRecord, Event, EvolveReport, KnowledgePath, LifecycleChange, PruneReport,
+    Route, RouteDraft, RouteStats, VaultFileEntry, VaultFilter, VaultImportReport, VaultManifest,
+};
+
+pub const VAULT_FORMAT: &str = "smarttoken-vault";
+pub const VAULT_VERSION: u32 = 1;
+pub const VAULT_MAX_FILES: usize = 5000;
+pub const VAULT_MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
+pub const VAULT_MAX_TOTAL_BYTES: usize = 20 * 1024 * 1024;
+pub const CONFIDENCE_MIN: f64 = 0.3;
+pub const CONFIDENCE_MAX: f64 = 0.9;
+pub const EVOLVE_STALE_BELOW: f64 = 0.45;
+pub const EVOLVE_VERIFY_AT_LEAST: f64 = 0.75;
+
+/// Deterministic decayed confidence in [0.3, 0.9] from verified/failed events
+/// and age of the latest success (or route update). `now` is injectable so
+/// decay is testable without system-clock dependence.
+pub fn compute_confidence(stats: Option<&RouteStats>, route: &Route, now: DateTime<Utc>) -> f64 {
+    let ok = stats.map(|s| s.ok).unwrap_or(0) as f64;
+    let fail = stats.map(|s| s.fail).unwrap_or(0) as f64;
+    let success = (ok + 1.0) / (ok + fail + 2.0);
+    let ts = stats
+        .and_then(|s| s.last_success_at.as_deref())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if route.updated_at.is_empty() {
+            &route.created_at
+        } else {
+            &route.updated_at
+        });
+    let fresh = match DateTime::parse_from_rfc3339(ts) {
+        Ok(dt) => {
+            let days = (now - dt.with_timezone(&Utc)).num_seconds().max(0) as f64 / 86400.0;
+            (-days / 90.0).exp()
+        }
+        Err(_) => 0.5,
+    };
+    (CONFIDENCE_MIN + (CONFIDENCE_MAX - CONFIDENCE_MIN) * success * fresh)
+        .clamp(CONFIDENCE_MIN, CONFIDENCE_MAX)
+}
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -288,6 +327,73 @@ fn parse_path_markdown(text: &str) -> Option<KnowledgePath> {
         created_at: get("created_at"),
         body,
     })
+}
+
+fn is_safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VaultKind {
+    Route,
+    Path,
+}
+
+fn parse_vault_path(path: &str) -> Result<(VaultKind, String), StoreError> {
+    let (kind, rest) = if let Some(rest) = path.strip_prefix("routes/") {
+        (VaultKind::Route, rest)
+    } else if let Some(rest) = path.strip_prefix("paths/") {
+        (VaultKind::Path, rest)
+    } else {
+        return Err(StoreError::Validation(format!(
+            "vault path must be under routes/ or paths/: {path}"
+        )));
+    };
+    let id = rest
+        .strip_suffix(".md")
+        .ok_or_else(|| StoreError::Validation(format!("vault path must end with .md: {path}")))?;
+    if !is_safe_id(id) || path.contains('\\') || path.contains("..") {
+        return Err(StoreError::Validation(format!("unsafe vault path: {path}")));
+    }
+    Ok((kind, id.to_string()))
+}
+
+fn push_vault_payload(
+    files: &mut Vec<VaultFileEntry>,
+    payloads: &mut Vec<(String, Vec<u8>)>,
+    total: &mut usize,
+    path: String,
+    bytes: Vec<u8>,
+) -> Result<(), StoreError> {
+    if files.len() >= VAULT_MAX_FILES {
+        return Err(StoreError::Validation(format!(
+            "vault exceeds max file count ({VAULT_MAX_FILES})"
+        )));
+    }
+    if bytes.len() > VAULT_MAX_FILE_BYTES {
+        return Err(StoreError::Validation(format!(
+            "vault file too large: {path}"
+        )));
+    }
+    *total = total.saturating_add(bytes.len());
+    if *total > VAULT_MAX_TOTAL_BYTES {
+        return Err(StoreError::Validation(
+            "vault exceeds total size limit".into(),
+        ));
+    }
+    let sha256 = sha256_hex(&bytes);
+    files.push(VaultFileEntry {
+        path: path.clone(),
+        sha256,
+        size: bytes.len() as u64,
+    });
+    payloads.push((path, bytes));
+    Ok(())
 }
 
 fn ensure_column(conn: &Connection, table: &str, column: &str, decl: &str) -> rusqlite::Result<()> {
@@ -852,6 +958,8 @@ impl Store {
             "pin" => route.pinned = true,
             _ => {}
         }
+        let stats = self.outcome_stats()?;
+        route.confidence = compute_confidence(stats.get(route_id), &route, Utc::now());
         route.updated_at = ts.clone();
         self.save_route(&route)?;
         let id = self.conn.last_insert_rowid();
@@ -1010,6 +1118,440 @@ impl Store {
         let recalls = self.prune_recall_log(keep_days)?;
         let evals = self.prune_eval_runs(100)?;
         Ok((recalls, evals))
+    }
+
+    // ------------------------------------------------ Route confidence/lifecycle ---
+
+    pub fn confidence_for(&self, route_id: &str, now: DateTime<Utc>) -> Result<f64, StoreError> {
+        let route = self
+            .get_route(route_id)?
+            .ok_or_else(|| StoreError::Validation(format!("route not found: {route_id}")))?;
+        let stats = self.outcome_stats()?;
+        Ok(compute_confidence(stats.get(route_id), &route, now))
+    }
+
+    fn route_has_verify_evidence(&self, route_id: &str) -> Result<bool, StoreError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM route_events
+             WHERE route_id=?1 AND kind IN ('verify','verified','ok') AND TRIM(evidence) != ''",
+            params![route_id],
+            |r| r.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    fn verified_evidence_ids(&self) -> Result<std::collections::HashSet<String>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT route_id FROM route_events
+             WHERE kind IN ('verify','verified','ok') AND TRIM(evidence) != ''",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = std::collections::HashSet::new();
+        for r in rows {
+            out.insert(r?);
+        }
+        Ok(out)
+    }
+
+    /// Promote a route to verified only when a non-empty verify/ok event
+    /// exists. Never promotes on confidence or status alone.
+    pub fn promote_route(&self, route_id: &str, now: DateTime<Utc>) -> Result<Route, StoreError> {
+        let mut route = self
+            .get_route(route_id)?
+            .ok_or_else(|| StoreError::Validation(format!("route not found: {route_id}")))?;
+        if route.status == "archived" {
+            return Err(StoreError::Validation(
+                "archived route must be restored before promotion".into(),
+            ));
+        }
+        if !self.route_has_verify_evidence(route_id)? {
+            return Err(StoreError::Validation(
+                "cannot promote route without verify evidence".into(),
+            ));
+        }
+        let stats = self.outcome_stats()?;
+        route.confidence = compute_confidence(stats.get(route_id), &route, now);
+        route.status = "verified".into();
+        route.updated_at = now.to_rfc3339();
+        self.save_route(&route)
+    }
+
+    /// Propose (and optionally apply) reversible cleanup of low-confidence
+    /// routes. Drafts archive; other statuses become stale. Never hard deletes.
+    pub fn prune_routes(
+        &self,
+        now: DateTime<Utc>,
+        threshold: f64,
+        apply: bool,
+    ) -> Result<PruneReport, StoreError> {
+        let threshold = threshold.clamp(0.0, 1.0);
+        let routes = self.list_routes()?;
+        let stats = self.outcome_stats()?;
+        let active: Vec<Route> = routes
+            .into_iter()
+            .filter(|r| r.status != "archived")
+            .collect();
+        let mut candidates = vec![];
+        for r in &active {
+            let confidence = compute_confidence(stats.get(&r.id), r, now);
+            if confidence < threshold {
+                let to = if r.status == "draft" {
+                    "archived"
+                } else {
+                    "stale"
+                };
+                candidates.push(LifecycleChange {
+                    id: r.id.clone(),
+                    from: r.status.clone(),
+                    to: to.to_string(),
+                    confidence,
+                });
+            }
+        }
+        if apply {
+            for c in &candidates {
+                let kind = if c.to == "archived" {
+                    "archive"
+                } else {
+                    "stale"
+                };
+                let evidence = format!(
+                    "pruned: confidence {:.3} below threshold {:.3}",
+                    c.confidence, threshold
+                );
+                self.record_event(&c.id, kind, None, &evidence)?;
+            }
+        }
+        Ok(PruneReport {
+            threshold,
+            applied: apply,
+            kept: active.len().saturating_sub(candidates.len()),
+            candidates,
+        })
+    }
+
+    /// Recompute decayed confidence for active routes and apply deterministic
+    /// lifecycle transitions: verified routes below 0.45 become stale; testing
+    /// routes at/above 0.75 with verify evidence become verified.
+    pub fn evolve_routes(&self, now: DateTime<Utc>) -> Result<EvolveReport, StoreError> {
+        let routes = self.list_routes()?;
+        let stats = self.outcome_stats()?;
+        let evidence_ids = self.verified_evidence_ids()?;
+        let mut checked = 0usize;
+        let mut transitions = vec![];
+        for mut route in routes {
+            if route.status == "archived" {
+                continue;
+            }
+            checked += 1;
+            let from = route.status.clone();
+            let confidence = compute_confidence(stats.get(&route.id), &route, now);
+            let mut to = from.clone();
+            match from.as_str() {
+                "verified" if confidence < EVOLVE_STALE_BELOW => to = "stale".into(),
+                "testing"
+                    if confidence + 1e-9 >= EVOLVE_VERIFY_AT_LEAST
+                        && evidence_ids.contains(&route.id) =>
+                {
+                    to = "verified".into()
+                }
+                _ => {}
+            }
+            let changed_status = to != from;
+            let changed_conf = (route.confidence - confidence).abs() > 1e-9;
+            if changed_status || changed_conf {
+                route.confidence = confidence;
+                if changed_status {
+                    route.status = to.clone();
+                    route.updated_at = now.to_rfc3339();
+                    transitions.push(LifecycleChange {
+                        id: route.id.clone(),
+                        from,
+                        to,
+                        confidence,
+                    });
+                }
+                self.save_route(&route)?;
+            }
+        }
+        Ok(EvolveReport {
+            checked,
+            transitions,
+        })
+    }
+
+    // ------------------------------------------------------- Portable vault ---
+
+    pub fn export_vault(
+        &self,
+        out_dir: &Path,
+        filter: &VaultFilter,
+    ) -> Result<VaultManifest, StoreError> {
+        if out_dir.join("manifest.json").exists() {
+            return Err(StoreError::Validation(
+                "vault destination already contains manifest.json".into(),
+            ));
+        }
+        let status_filter = filter
+            .status
+            .as_deref()
+            .filter(|s| !s.is_empty() && *s != "all");
+        let scope_filter = filter
+            .scope
+            .as_deref()
+            .filter(|s| !s.is_empty() && *s != "all");
+        let filtered = status_filter.is_some() || scope_filter.is_some();
+        let routes: Vec<Route> = self
+            .list_routes()?
+            .into_iter()
+            .filter(|r| status_filter.map(|s| r.status == s).unwrap_or(true))
+            .filter(|r| scope_filter.map(|s| r.scope == s).unwrap_or(true))
+            .collect();
+        let route_ids: std::collections::HashSet<&str> =
+            routes.iter().map(|r| r.id.as_str()).collect();
+        let paths: Vec<KnowledgePath> = self
+            .list_paths()?
+            .into_iter()
+            .filter(|p| !filtered || p.route_ids.iter().all(|id| route_ids.contains(id.as_str())))
+            .collect();
+
+        let mut files: Vec<VaultFileEntry> = vec![];
+        let mut payloads: Vec<(String, Vec<u8>)> = vec![];
+        let mut total = 0usize;
+        for r in &routes {
+            if !is_safe_id(&r.id) {
+                return Err(StoreError::Validation(format!(
+                    "unsafe route id for vault export: {}",
+                    r.id
+                )));
+            }
+            let rel = format!("routes/{}.md", r.id);
+            let bytes = route_to_markdown(r).into_bytes();
+            push_vault_payload(&mut files, &mut payloads, &mut total, rel, bytes)?;
+        }
+        for p in &paths {
+            if !is_safe_id(&p.id) {
+                return Err(StoreError::Validation(format!(
+                    "unsafe path id for vault export: {}",
+                    p.id
+                )));
+            }
+            let rel = format!("paths/{}.md", p.id);
+            let bytes = path_to_markdown(p).into_bytes();
+            push_vault_payload(&mut files, &mut payloads, &mut total, rel, bytes)?;
+        }
+        if files.len() > VAULT_MAX_FILES {
+            return Err(StoreError::Validation(format!(
+                "vault exceeds max file count ({VAULT_MAX_FILES})"
+            )));
+        }
+        let manifest = VaultManifest {
+            format: VAULT_FORMAT.to_string(),
+            version: VAULT_VERSION,
+            exported_at: now(),
+            routes: routes.len(),
+            paths: paths.len(),
+            files,
+        };
+        fs::create_dir_all(out_dir.join("routes"))?;
+        fs::create_dir_all(out_dir.join("paths"))?;
+        for (rel, bytes) in &payloads {
+            let dest = out_dir.join(rel);
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(dest, bytes)?;
+        }
+        let manifest_json =
+            serde_json::to_string_pretty(&manifest).map_err(|e| StoreError::Io(e.to_string()))?;
+        fs::write(out_dir.join("manifest.json"), manifest_json)?;
+        Ok(manifest)
+    }
+
+    /// Validate a vault bundle completely (manifest, hashes, secrets, bounds)
+    /// before writing anything into the store. Existing ids are skipped unless
+    /// `overwrite` is true; nothing is ever deleted.
+    pub fn import_vault(
+        &self,
+        in_dir: &Path,
+        overwrite: bool,
+    ) -> Result<VaultImportReport, StoreError> {
+        let manifest_path = in_dir.join("manifest.json");
+        let meta = fs::metadata(&manifest_path)
+            .map_err(|e| StoreError::Validation(format!("vault manifest missing: {e}")))?;
+        if meta.len() as usize > VAULT_MAX_FILE_BYTES {
+            return Err(StoreError::Validation("vault manifest too large".into()));
+        }
+        let manifest_text = fs::read_to_string(&manifest_path)
+            .map_err(|e| StoreError::Validation(format!("vault manifest unreadable: {e}")))?;
+        if let Some(pat) = scan_secrets(&manifest_text) {
+            return Err(StoreError::Validation(format!(
+                "secret pattern detected in vault manifest: {pat}"
+            )));
+        }
+        let manifest: VaultManifest = serde_json::from_str(&manifest_text)
+            .map_err(|e| StoreError::Validation(format!("invalid vault manifest: {e}")))?;
+        if manifest.format != VAULT_FORMAT {
+            return Err(StoreError::Validation(format!(
+                "unsupported vault format: {}",
+                manifest.format
+            )));
+        }
+        if manifest.version != VAULT_VERSION {
+            return Err(StoreError::Validation(format!(
+                "unsupported vault version: {}",
+                manifest.version
+            )));
+        }
+        if manifest.files.len() > VAULT_MAX_FILES {
+            return Err(StoreError::Validation(format!(
+                "vault has too many files: {}",
+                manifest.files.len()
+            )));
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut declared_total = 0usize;
+        for entry in &manifest.files {
+            if !seen.insert(entry.path.clone()) {
+                return Err(StoreError::Validation(format!(
+                    "duplicate vault file path: {}",
+                    entry.path
+                )));
+            }
+            let _ = parse_vault_path(&entry.path)?;
+            let size = usize::try_from(entry.size).map_err(|_| {
+                StoreError::Validation(format!("vault file size overflow: {}", entry.path))
+            })?;
+            if size > VAULT_MAX_FILE_BYTES {
+                return Err(StoreError::Validation(format!(
+                    "vault file too large: {}",
+                    entry.path
+                )));
+            }
+            declared_total = declared_total.saturating_add(size);
+            if declared_total > VAULT_MAX_TOTAL_BYTES {
+                return Err(StoreError::Validation(
+                    "vault exceeds total size limit".into(),
+                ));
+            }
+            if entry.sha256.len() != 64 || !entry.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(StoreError::Validation(format!(
+                    "invalid sha256 for {}",
+                    entry.path
+                )));
+            }
+        }
+
+        // Phase 1: read and verify everything; abort before any write.
+        let mut routes: Vec<Route> = vec![];
+        let mut paths: Vec<KnowledgePath> = vec![];
+        let mut verified = 0usize;
+        let mut actual_total = 0usize;
+        for entry in &manifest.files {
+            let (kind, id) = parse_vault_path(&entry.path)?;
+            let full = in_dir.join(&entry.path);
+            let meta = fs::metadata(&full).map_err(|_| {
+                StoreError::Validation(format!("vault file missing: {}", entry.path))
+            })?;
+            if meta.len() as usize > VAULT_MAX_FILE_BYTES {
+                return Err(StoreError::Validation(format!(
+                    "vault file too large: {}",
+                    entry.path
+                )));
+            }
+            let bytes = fs::read(&full).map_err(|e| {
+                StoreError::Validation(format!("vault file unreadable {}: {e}", entry.path))
+            })?;
+            actual_total = actual_total.saturating_add(bytes.len());
+            if actual_total > VAULT_MAX_TOTAL_BYTES {
+                return Err(StoreError::Validation(
+                    "vault exceeds total size limit".into(),
+                ));
+            }
+            if bytes.len() as u64 != entry.size {
+                return Err(StoreError::Validation(format!(
+                    "vault size mismatch for {}",
+                    entry.path
+                )));
+            }
+            if sha256_hex(&bytes) != entry.sha256.to_lowercase() {
+                return Err(StoreError::Validation(format!(
+                    "vault hash mismatch for {}",
+                    entry.path
+                )));
+            }
+            let text = String::from_utf8(bytes).map_err(|_| {
+                StoreError::Validation(format!("vault file is not utf-8: {}", entry.path))
+            })?;
+            if let Some(pat) = scan_secrets(&text) {
+                return Err(StoreError::Validation(format!(
+                    "secret pattern detected in {}: {pat}",
+                    entry.path
+                )));
+            }
+            match kind {
+                VaultKind::Route => {
+                    let r = parse_route_markdown(&text).ok_or_else(|| {
+                        StoreError::Validation(format!("invalid route markdown: {}", entry.path))
+                    })?;
+                    if r.id != id {
+                        return Err(StoreError::Validation(format!(
+                            "route id mismatch in {}",
+                            entry.path
+                        )));
+                    }
+                    routes.push(r);
+                }
+                VaultKind::Path => {
+                    let p = parse_path_markdown(&text).ok_or_else(|| {
+                        StoreError::Validation(format!("invalid path markdown: {}", entry.path))
+                    })?;
+                    if p.id != id {
+                        return Err(StoreError::Validation(format!(
+                            "path id mismatch in {}",
+                            entry.path
+                        )));
+                    }
+                    paths.push(p);
+                }
+            }
+            verified += 1;
+        }
+
+        // Phase 2: merge (skip existing unless overwrite; never delete).
+        let mut report = VaultImportReport {
+            files_verified: verified,
+            ..Default::default()
+        };
+        for r in routes {
+            if self.get_route(&r.id)?.is_some() {
+                if overwrite {
+                    self.save_route(&r)?;
+                    report.imported_routes += 1;
+                } else {
+                    report.skipped_routes += 1;
+                }
+            } else {
+                self.save_route(&r)?;
+                report.imported_routes += 1;
+            }
+        }
+        let existing_paths: std::collections::HashSet<String> =
+            self.list_paths()?.into_iter().map(|p| p.id).collect();
+        for p in paths {
+            if existing_paths.contains(&p.id) {
+                if overwrite {
+                    self.save_path(&p)?;
+                    report.imported_paths += 1;
+                } else {
+                    report.skipped_paths += 1;
+                }
+            } else {
+                self.save_path(&p)?;
+                report.imported_paths += 1;
+            }
+        }
+        Ok(report)
     }
 
     pub fn new_path_id() -> String {

@@ -341,6 +341,9 @@ function RouteDrawer({ id, onClose, onEvent, onSaved }) {
                 <Pill color={COLORS[r.status]}>{r.status}</Pill>
                 <Pill color="#38bdf8">{r.scope}</Pill>
                 {r.pinned && <Pill color="#fbbf24">pinned</Pill>}
+                <span className="muted" title="Decayed confidence from verify/fail evidence">
+                  confidence {Number(r.confidence ?? 0.5).toFixed(2)}
+                </span>
                 <span className="muted">ok {data.outcomes.ok} · fail {data.outcomes.fail}</span>
               </div>
               {!editing ? (

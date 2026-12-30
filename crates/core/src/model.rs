@@ -218,6 +218,62 @@ pub struct ImpactReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LifecycleChange {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PruneReport {
+    pub threshold: f64,
+    pub applied: bool,
+    pub candidates: Vec<LifecycleChange>,
+    pub kept: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvolveReport {
+    pub checked: usize,
+    pub transitions: Vec<LifecycleChange>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VaultFilter {
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultFileEntry {
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultManifest {
+    pub format: String,
+    pub version: u32,
+    pub exported_at: String,
+    pub routes: usize,
+    pub paths: usize,
+    pub files: Vec<VaultFileEntry>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VaultImportReport {
+    pub imported_routes: usize,
+    pub skipped_routes: usize,
+    pub imported_paths: usize,
+    pub skipped_paths: usize,
+    pub files_verified: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Graph {
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,

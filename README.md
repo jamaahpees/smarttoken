@@ -9,17 +9,21 @@ SmartToken does not train models and does not call an LLM. It stores what actual
 ## Features
 
 - **Route memory** — markdown routes (`routes/*.md`) with evidence, `verify_cmd`, persona, stack, tool version, and lifecycle: `draft → testing → verified → stale → archived`.
-- **Outcome scoring** — score computed at query time: `similarity × success_rate × freshness`, Bayesian-smoothed from real `route_events`.
-- **Recall playground** — hybrid lexical + token similarity retrieval packed within a token budget (`tokens_used` vs `budget_tokens`).
+- **Outcome scoring** — score computed at query time: `similarity × success_rate × freshness`, Bayesian-smoothed from real `route_events` (batched aggregate query, no per-candidate N+1).
+- **Recall playground** — hybrid lexical + token similarity retrieval packed within a token budget (`tokens_used` vs `budget_tokens`). Above 32 active routes, FTS5 BM25 plus bounded dense candidates prefilter before reranking; small libraries use the exact full scan.
+- **Incremental index** — `Store::open` re-embeds only routes whose markdown content hash or embedding model/dimensions changed; SQLite WAL pragmas and filter indexes are applied idempotently.
 - **Deterministic compaction** — merge verified duplicates into knowledge paths (`paths/*.md`), archive stale drafts. Reversible, no hard delete.
+- **Route confidence and lifecycle** — deterministic decayed confidence in 0.3-0.9 from verify/fail events and age; `route promote` is evidence-gated, `route prune` proposes reversible archive/stale cleanup, `route evolve` recomputes confidence and transitions.
+- **Portable vault** — `vault export` writes a markdown+JSON bundle with a SHA-256 manifest; `vault import` verifies hashes, rejects secrets/tampering/unsafe paths, enforces size bounds, and merges without deleting existing routes.
 - **Kanban board** — drag cards between statuses; every move is an audited event. Verification requires non-empty evidence.
 - **Memory Universe** — force-directed graph of routes, paths, similarity, and merge lineage.
-- **MCP server** — stdio and HTTP (`POST /mcp`) tools for OpenCode, Claude Code, Codex, Antigravity, Cursor, Gemini CLI and desktop clients.
-- **Hooks** — `hook session-start` injects recalled routes; `hook session-end` saves a draft from session payload.
-- **Eval harness** — `smarttoken eval` measures recall pass rate, precision@k, token usage, evidence loss on a golden set.
+- **MCP server** — stdio and HTTP (`POST /mcp`) tools for OpenCode, Claude Code, Codex, Antigravity, Cursor, Gemini CLI and desktop clients, including metadata-only `suggest_routes` (max 3, re-verified against the store).
+- **Hooks** — `hook session-start` injects recalled routes; `hook session-end` saves a draft from session payload; `hook pre-compact` emits bounded carry-over context; opt-in `hook user-prompt` emits up to 3 advisory suggestions. Profiles (`SMARTTOKEN_HOOK_PROFILE=minimal|standard|strict`), `SMARTTOKEN_DISABLED_HOOKS`, fail-open timeout (`SMARTTOKEN_HOOK_TIMEOUT_MS`), and `--dry-run` are supported.
+- **Eval harness** — `smarttoken eval` reports precision@k, recall@k, MRR, pass@k, pass^k, latency p50/p95, tokens, and evidence loss; `--gate <baseline.json>` exits non-zero on ranked-quality regression; `--synthetic N` benchmarks a generated library.
+- **Doctor diagnostics** — read-only `smarttoken doctor` reports SQLite integrity, routes/FTS/vector drift, DB size, and telemetry prune hints.
 - **Pre-routing proxy** — `smarttoken proxy --upstream URL` recalls in-process (50ms budget, fail-open) before forwarding.
 - **Optional LLM compaction** — `compact --model ... --budget-tokens ...` user-triggered, validator-gated, dry-run by default.
-- **Impact dashboard** — local recall telemetry charts: tokens saved vs full-library baseline, per-recall latency (p50/p95), estimate-labeled read-time saved, benchmark button, and `GET /api/v1/impact`.
+- **Impact dashboard** — local recall telemetry charts: tokens saved vs full-library baseline, per-recall latency (p50/p95), daily p95 trend, eval-run history, estimate-labeled read-time saved, benchmark button, and `GET /api/v1/impact`.
 - **Single binary** — Rust core + embedded HTTP API + local web GUI.
 
 ## Quickstart
@@ -37,18 +41,32 @@ Other commands:
 
 ```bash
 smarttoken setup                 # write MCP client guide + AGENTS.md rule block
-smarttoken doctor                # check install state
+smarttoken doctor                # read-only integrity, drift, size, prune hints
 smarttoken route list
 smarttoken route find "cors preflight" --budget 2000
 smarttoken route feedback <id> verify --evidence "curl exit 0, HTTP 204"
+smarttoken route promote <id>    # evidence-gated promotion to verified
+smarttoken route prune --threshold 0.35 [--apply]
+smarttoken route evolve          # recompute confidence + lifecycle transitions
 smarttoken compact               # estimate (no LLM)
 smarttoken compact --apply       # apply deterministic compaction
 smarttoken eval                  # golden-set evaluation report
+smarttoken eval --gate evals/baseline.json   # regression gate (non-zero on drop)
+smarttoken eval --synthetic 1000 # synthetic library benchmark
+smarttoken vault export ./vault  # portable markdown+JSON bundle with SHA-256 manifest
+smarttoken vault import ./vault  # verify hashes/secrets then merge (no deletes)
+smarttoken impact [--prune-days 30]
 smarttoken hook session-start --task "cors preflight" --budget 2000
 smarttoken hook session-end --file payload.json
+smarttoken hook pre-compact --task "cors preflight" --budget 2000
+smarttoken hook user-prompt --prompt "cors preflight"   # strict profile only
 smarttoken mcp                   # MCP stdio server
 smarttoken proxy --port 4318 --upstream http://127.0.0.1:8080
 ```
+
+Hooks are fail-open and configurable: `SMARTTOKEN_HOOK_PROFILE=minimal|standard|strict`, `SMARTTOKEN_DISABLED_HOOKS=user-prompt,pre-compact`, `SMARTTOKEN_HOOK_TIMEOUT_MS=2000`; add `--dry-run` to print the planned action without touching the store. `smarttoken setup --hooks` merges into `.claude/settings.json` with a backup and never overwrites existing user hooks or MCP entries.
+
+Impact numbers come from local `recall_log` telemetry. The one-click benchmark measures synthetic recall calls against your active routes, not real agent traffic; read-time/speedup figures are labeled estimates (assuming 1,000 tokens/s prefill). The golden eval baseline in `evals/baseline.json` was measured on the seeded 10-route library; latency values are machine-dependent and not gated.
 
 Optional HTTP auth: set `SMARTTOKEN_TOKEN`; API and `/mcp` then require `Authorization: Bearer <token>`. In the GUI click `token` in the header to store it in `localStorage`.
 Optional LLM compaction (off by default): `SMARTTOKEN_LLM_API_KEY=... smarttoken compact --model <m> --base-url <url> --budget-tokens 160000 [--apply]`.
@@ -97,7 +115,7 @@ Details: [docs/integrations/acs.md](docs/integrations/acs.md), [ADR 0002](docs/a
 
 ## Status
 
-`v0.1.0` — MVP complete. Zero-LLM core, GUI (with bearer-token support), MCP stdio + HTTP, hooks + setup snippets, eval harness, pre-routing proxy, optional LLM compaction (validated with mock provider test) are functional.
+`v0.2.0` — zero-LLM core with batched scoring, incremental content-hash rebuild, hybrid FTS5+dense recall, eval harness 2.0 with regression gate, telemetry trend/eval history, profile-aware hooks, `suggest_routes` MCP, read-only doctor diagnostics, confidence lifecycle, and SHA-256 portable vault. GUI (with bearer-token support), MCP stdio + HTTP, pre-routing proxy, and optional LLM compaction (validated with mock provider test) remain functional.
 
 Similarity uses deterministic hashed embeddings + lexical overlap. `fastembed` was evaluated but its ONNX runtime has no prebuilt binary for this environment's `x86_64-pc-windows-gnullvm` toolchain; `embed_text()` in `crates/core/src/embedding.rs` is the single swap point for an ONNX/Model2Vec model later.
 

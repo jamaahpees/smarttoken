@@ -949,7 +949,7 @@ fn cmd_doctor(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
 fn print_usage() {
     println!(
-        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup [--hooks]              write MCP client guide + AGENTS.md rule block (+ project Claude hooks)\n  doctor                       read-only diagnostics (integrity, drift, size, prune hints)\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  compact [--apply]            deterministic compaction estimate / apply\n  compact --model M --base-url URL --budget-tokens N [--apply]\n                               optional high-IQ LLM compaction (user-triggered)\n  eval [--file evals/golden.json] [--gate baseline.json] [--synthetic N]\n  impact [--prune-days N]      print local impact telemetry JSON (optionally prune old logs)\n  hook session-start [--task T] [--persona P] [--json] [--dry-run]\n  hook session-end --file payload.json | --sig T [--evidence E] [--dry-run]\n  hook pre-compact [--task T] [--budget N] [--dry-run]\n  hook user-prompt --prompt T | --task T [--json] [--dry-run]\n                               profiles: SMARTTOKEN_HOOK_PROFILE=minimal|standard|strict,\n                               SMARTTOKEN_DISABLED_HOOKS=a,b, SMARTTOKEN_HOOK_TIMEOUT_MS=2000\n  proxy [--port 4318] --upstream URL [--timeout-ms 50]\n  acs preflight|install|sync|status|verify|uninstall\n                               safe coexistence with ACS (Agnostic Config Suites)\n  version\n\nGlobal: --root <repo>",
+        "smarttoken {} - local route memory for coding agents\n\nCommands:\n  init [--no-seed]             initialize .smarttoken in repo (seeds 10 sample routes)\n  setup [--hooks]              write MCP client guide + AGENTS.md rule block (+ project Claude hooks)\n  doctor                       read-only diagnostics (integrity, drift, size, prune hints)\n  serve [--port 4317]          start HTTP API + GUI server\n  mcp                          run MCP stdio server\n  route list [--status S]\n  route add --sig T [--task T] [--stack a,b] [--persona a,b] [--verify CMD] [--body TEXT]\n  route find <query> [--persona P] [--budget N] [--scope S]\n  route feedback <id> <kind> [--evidence TEXT] [--persona P]\n  route promote <id>           evidence-gated promotion to verified\n  route prune [--threshold 0.35] [--apply]\n  route evolve                 recompute confidence and lifecycle transitions\n  vault export <dir> [--status S] [--scope S]\n  vault import <dir> [--overwrite]\n                               portable markdown+JSON bundle with SHA-256 manifest\n  compact [--apply]            deterministic compaction estimate / apply\n  compact --model M --base-url URL --budget-tokens N [--apply]\n                               optional high-IQ LLM compaction (user-triggered)\n  eval [--file evals/golden.json] [--gate baseline.json] [--synthetic N]\n  impact [--prune-days N]      print local impact telemetry JSON (optionally prune old logs)\n  hook session-start [--task T] [--persona P] [--json] [--dry-run]\n  hook session-end --file payload.json | --sig T [--evidence E] [--dry-run]\n  hook pre-compact [--task T] [--budget N] [--dry-run]\n  hook user-prompt --prompt T | --task T [--json] [--dry-run]\n                               profiles: SMARTTOKEN_HOOK_PROFILE=minimal|standard|strict,\n                               SMARTTOKEN_DISABLED_HOOKS=a,b, SMARTTOKEN_HOOK_TIMEOUT_MS=2000\n  proxy [--port 4318] --upstream URL [--timeout-ms 50]\n  acs preflight|install|sync|status|verify|uninstall\n                               safe coexistence with ACS (Agnostic Config Suites)\n  version\n\nGlobal: --root <repo>",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -1116,6 +1116,38 @@ async fn main() {
                 Ok(())
             })()
         }
+        "vault" => (|| -> Result<(), Box<dyn std::error::Error>> {
+            let store = Store::open(&root)?;
+            let sub = rest.first().map(|s| s.as_str()).unwrap_or("export");
+            let dir_arg = rest.get(1).cloned().unwrap_or_default();
+            if dir_arg.is_empty() {
+                return Err("usage: smarttoken vault export|import <dir>".into());
+            }
+            let dir = if std::path::Path::new(&dir_arg).is_absolute() {
+                PathBuf::from(&dir_arg)
+            } else {
+                root.join(&dir_arg)
+            };
+            match sub {
+                "export" => {
+                    let filter = smarttoken_core::VaultFilter {
+                        status: flag(&rest, "--status"),
+                        scope: flag(&rest, "--scope"),
+                    };
+                    let manifest = store.export_vault(&dir, &filter)?;
+                    println!("{}", serde_json::to_string_pretty(&manifest)?);
+                }
+                "import" => {
+                    let overwrite = rest.iter().any(|a| a == "--overwrite");
+                    let report = store.import_vault(&dir, overwrite)?;
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                }
+                other => {
+                    return Err(format!("unknown vault subcommand: {other} (export|import)").into())
+                }
+            }
+            Ok(())
+        })(),
         "acs" => (|| -> Result<(), Box<dyn std::error::Error>> {
             let sub = rest.first().map(|s| s.as_str()).unwrap_or("status");
             let out = match sub {
@@ -1211,6 +1243,23 @@ async fn main() {
                     let persona = flag(&rest, "--persona");
                     let ev = store.record_event(&id, &kind, persona.as_deref(), &evidence)?;
                     println!("{}", serde_json::to_string_pretty(&ev)?);
+                }
+                "promote" => {
+                    let id = rest.get(1).cloned().unwrap_or_default();
+                    let route = store.promote_route(&id, chrono::Utc::now())?;
+                    println!("{}", serde_json::to_string_pretty(&route)?);
+                }
+                "prune" => {
+                    let threshold = flag(&rest, "--threshold")
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .unwrap_or(0.35);
+                    let apply = rest.iter().any(|a| a == "--apply");
+                    let report = store.prune_routes(chrono::Utc::now(), threshold, apply)?;
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                }
+                "evolve" => {
+                    let report = store.evolve_routes(chrono::Utc::now())?;
+                    println!("{}", serde_json::to_string_pretty(&report)?);
                 }
                 other => {
                     eprintln!("unknown route subcommand: {other}");

@@ -8,8 +8,12 @@ pub mod store;
 
 pub use compact::{CompactApply, CompactEstimate};
 pub use model::{
-    DailyImpact, EvalRun, EvalRunRecord, Event, Graph, GraphEdge, GraphNode, ImpactReport,
-    KnowledgePath, RecallHit, RecallLog, RecallResult, Route, RouteDraft, RouteStats,
+    DailyImpact, EvalRun, EvalRunRecord, Event, EvolveReport, Graph, GraphEdge, GraphNode,
+    ImpactReport, KnowledgePath, LifecycleChange, PruneReport, RecallHit, RecallLog, RecallResult,
+    Route, RouteDraft, RouteStats, VaultFileEntry, VaultFilter, VaultImportReport, VaultManifest,
 };
 pub use recall::RecallQuery;
-pub use store::{Store, StoreError};
+pub use store::{
+    compute_confidence, Store, StoreError, VAULT_FORMAT, VAULT_MAX_FILES, VAULT_MAX_FILE_BYTES,
+    VAULT_MAX_TOTAL_BYTES, VAULT_VERSION,
+};
