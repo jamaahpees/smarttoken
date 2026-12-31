@@ -45,6 +45,9 @@ async fn handle(State(st): State<ProxyState>, req: Request) -> Response {
     let store = st.store.clone();
     let recall_fut = tokio::task::spawn_blocking(move || {
         let s = store.lock().ok()?;
+        if s.is_paused().ok()? {
+            return None;
+        }
         let res = s
             .recall(&RecallQuery {
                 query,

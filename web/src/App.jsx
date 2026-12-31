@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Drawer, EmptyState, EvidenceDialog, Icon, Modal, Pill } from './ui.jsx'
 
-const API = '/api/v1'
+const IS_TAURI_SHELL =
+  typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__)
+const API = IS_TAURI_SHELL ? 'http://127.0.0.1:4317/api/v1' : '/api/v1'
 const COLUMNS = ['draft', 'testing', 'verified', 'stale', 'archived']
 const PERSONAS = ['coder', 'debugger', 'reviewer', 'planner', 'architect', 'tester', 'refactorer', 'migrator', 'ops', 'security']
 const COLORS = { draft: '#94a3b8', testing: '#fbbf24', verified: '#34d399', stale: '#f87171', archived: '#64748b', path: '#a78bfa' }
@@ -12,6 +14,7 @@ const TABS = [
   { id: 'recall', label: 'Recall', icon: 'recall' },
   { id: 'compact', label: 'Compact', icon: 'compact' },
   { id: 'universe', label: 'Universe', icon: 'universe' },
+  { id: 'guides', label: 'Guides', icon: 'book' },
 ]
 const SAMPLE_QUERIES = ['cors preflight express', 'sqlite database is locked', 'git merge conflict lock file', 'vite env variable client']
 
@@ -29,6 +32,14 @@ function fmtMs(ms) {
   if (v < 100) return `${v.toFixed(1)} ms`
   if (v < 1000) return `${Math.round(v)} ms`
   return `${(v / 1000).toFixed(2)} s`
+}
+
+function fmtUptime(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0))
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
+  const h = Math.floor(s / 3600)
+  return `${h}h ${Math.floor((s % 3600) / 60)}m`
 }
 
 function axisNum(v) {
@@ -341,6 +352,9 @@ function RouteDrawer({ id, onClose, onEvent, onSaved }) {
                 <Pill color={COLORS[r.status]}>{r.status}</Pill>
                 <Pill color="#38bdf8">{r.scope}</Pill>
                 {r.pinned && <Pill color="#fbbf24">pinned</Pill>}
+                <span className="muted" title="Decayed confidence from verify/fail evidence">
+                  confidence {Number(r.confidence ?? 0.5).toFixed(2)}
+                </span>
                 <span className="muted">ok {data.outcomes.ok} · fail {data.outcomes.fail}</span>
               </div>
               {!editing ? (
@@ -961,9 +975,60 @@ function PathPanel({ path, onClose, onOpenRoute }) {
   )
 }
 
+const UNIVERSE_W = 1100
+const UNIVERSE_H = 640
+const UNIVERSE_CX = UNIVERSE_W / 2
+const UNIVERSE_CY = UNIVERSE_H / 2
+// Orbital rings follow the Context7 d3-force guide: per-node radial targets,
+// collision radius and link distance, rendered by the app's own SVG transform.
+const UNIVERSE_RINGS = {
+  path: { rx: 140, ry: 86, order: 0 },
+  verified: { rx: 205, ry: 128, order: 1 },
+  testing: { rx: 270, ry: 170, order: 2 },
+  draft: { rx: 330, ry: 210, order: 3 },
+  stale: { rx: 385, ry: 250, order: 4 },
+  archived: { rx: 430, ry: 282, order: 5 },
+}
+
+function universeRing(n) {
+  if (n.kind === 'path') return UNIVERSE_RINGS.path
+  return UNIVERSE_RINGS[n.status] || UNIVERSE_RINGS.draft
+}
+
+function universeRadius(n) {
+  if (n.kind === 'path') return 17 + Math.min(4, (n.uses || 0) * 0.5)
+  const score = Number.isFinite(Number(n.score)) ? Math.max(0, Math.min(1, Number(n.score))) : 0
+  return 10 + Math.min(8, (n.uses || 0) * 1.3) + score * 2.5 + (n.pinned ? 1.5 : 0)
+}
+
+function universeEdgePath(a, b, kind) {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const bend = kind === 'derived_from' ? 0.2 : kind === 'merged_into' ? -0.16 : 0.075
+  const cx = (a.x + b.x) / 2 - dy * bend
+  const cy = (a.y + b.y) / 2 + dx * bend
+  return `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`
+}
+
+function makeUniverseStars() {
+  let seed = 20261230
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+  return Array.from({ length: 110 }, () => ({
+    x: Math.round(rnd() * UNIVERSE_W * 10) / 10,
+    y: Math.round(rnd() * UNIVERSE_H * 10) / 10,
+    r: Math.round((0.45 + rnd() * 1.35) * 10) / 10,
+    delay: Math.round(rnd() * 50) / 10,
+    duration: Math.round((2.4 + rnd() * 3.2) * 10) / 10,
+    opacity: Math.round((0.22 + rnd() * 0.55) * 100) / 100,
+  }))
+}
+
 function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
-  const W = 1100
-  const H = 640
+  const W = UNIVERSE_W
+  const H = UNIVERSE_H
   const [statusFilter, setStatusFilter] = useState('all')
   const [edgeFilter, setEdgeFilter] = useState('all')
   const [search, setSearch] = useState('')
@@ -992,50 +1057,97 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
     return { nodes, edges }
   }, [graph, statusFilter, edgeFilter, search, cutoff])
 
+  const stars = useMemo(() => makeUniverseStars(), [])
+
   const layout = useMemo(() => {
-    const nodes = visible.nodes.map((n, i) => ({
+    const nodes = visible.nodes.map((n) => ({
       ...n,
-      x: W / 2 + Math.cos((i / Math.max(1, visible.nodes.length)) * Math.PI * 2) * 220 + (i % 3) * 30,
-      y: H / 2 + Math.sin((i / Math.max(1, visible.nodes.length)) * Math.PI * 2) * 180 + (i % 5) * 20,
+      ring: universeRing(n),
+      r: universeRadius(n),
+      x: UNIVERSE_CX,
+      y: UNIVERSE_CY,
     }))
+    // Seed each orbital ring evenly around its ellipse.
+    const ringGroups = new Map()
+    for (const n of nodes) {
+      const key = n.kind === 'path' ? 'path' : n.status
+      if (!ringGroups.has(key)) ringGroups.set(key, [])
+      ringGroups.get(key).push(n)
+    }
+    for (const [key, list] of ringGroups) {
+      const ring = UNIVERSE_RINGS[key] || UNIVERSE_RINGS.draft
+      list.forEach((n, i) => {
+        const angle = -Math.PI / 2 + (i / Math.max(1, list.length)) * Math.PI * 2 + ring.order * 0.37
+        n.x = UNIVERSE_CX + Math.cos(angle) * ring.rx * 0.92
+        n.y = UNIVERSE_CY + Math.sin(angle) * ring.ry * 0.92
+      })
+    }
     const idx = new Map(nodes.map((n, i) => [n.id, i]))
     const edges = visible.edges
       .filter((e) => idx.has(e.source) && idx.has(e.target))
       .map((e) => ({ ...e, a: idx.get(e.source), b: idx.get(e.target) }))
-    const k = Math.sqrt((W * H) / Math.max(1, nodes.length)) * 0.55
-    let temp = 120
-    for (let it = 0; it < 220; it++) {
+    const k = Math.sqrt((W * H) / Math.max(1, nodes.length)) * 0.45
+    let temp = 80
+    for (let it = 0; it < 260; it++) {
       for (let i = 0; i < nodes.length; i++) {
+        const ni = nodes[i]
         let fx = 0
         let fy = 0
         for (let j = 0; j < nodes.length; j++) {
           if (i === j) continue
-          const dx = nodes[i].x - nodes[j].x
-          const dy = nodes[i].y - nodes[j].y
-          const d = Math.max(12, Math.hypot(dx, dy))
-          fx += (dx / d) * ((k * k) / d)
-          fy += (dy / d) * ((k * k) / d)
+          const nj = nodes[j]
+          const dx = ni.x - nj.x
+          const dy = ni.y - nj.y
+          const d = Math.max(10, Math.hypot(dx, dy))
+          const minD = ni.r + nj.r + 20
+          if (d < minD) {
+            const push = ((minD - d) / d) * 0.9
+            fx += dx * push
+            fy += dy * push
+          }
+          const rep = ((k * k) / d) * 0.32
+          fx += (dx / d) * rep
+          fy += (dy / d) * rep
         }
         for (const e of edges) {
           if (e.a !== i && e.b !== i) continue
           const j = e.a === i ? e.b : e.a
-          const dx = nodes[i].x - nodes[j].x
-          const dy = nodes[i].y - nodes[j].y
-          const d = Math.max(12, Math.hypot(dx, dy))
-          const strength = e.kind === 'derived_from' ? 0.25 : 0.08
-          fx -= (dx / d) * d * strength
-          fy -= (dy / d) * d * strength
+          const dx = ni.x - nodes[j].x
+          const dy = ni.y - nodes[j].y
+          const d = Math.max(10, Math.hypot(dx, dy))
+          const target = e.kind === 'derived_from' ? 82 : e.kind === 'merged_into' ? 110 : 124
+          const strength = e.kind === 'derived_from' ? 0.11 : e.kind === 'merged_into' ? 0.07 : 0.025
+          const pull = (d - target) * strength
+          fx -= (dx / d) * pull
+          fy -= (dy / d) * pull
         }
-        fx += (W / 2 - nodes[i].x) * 0.015
-        fy += (H / 2 - nodes[i].y) * 0.015
+        // Radial force toward this node's planetary orbit ellipse.
+        const angle = Math.atan2(
+          (ni.y - UNIVERSE_CY) / Math.max(1, ni.ring.ry),
+          (ni.x - UNIVERSE_CX) / Math.max(1, ni.ring.rx)
+        )
+        const tx = UNIVERSE_CX + Math.cos(angle) * ni.ring.rx
+        const ty = UNIVERSE_CY + Math.sin(angle) * ni.ring.ry
+        fx += (tx - ni.x) * 0.04
+        fy += (ty - ni.y) * 0.04
+        fx += (UNIVERSE_CX - ni.x) * 0.0015
+        fy += (UNIVERSE_CY - ni.y) * 0.0015
         const len = Math.max(1, Math.hypot(fx, fy))
-        nodes[i].x = Math.min(W - 40, Math.max(40, nodes[i].x + (fx / len) * Math.min(len, temp)))
-        nodes[i].y = Math.min(H - 40, Math.max(40, nodes[i].y + (fy / len) * Math.min(len, temp)))
+        ni.x = Math.min(W - 36, Math.max(36, ni.x + (fx / len) * Math.min(len, temp)))
+        ni.y = Math.min(H - 32, Math.max(32, ni.y + (fy / len) * Math.min(len, temp)))
       }
-      temp *= 0.96
+      temp *= 0.965
     }
     return { nodes, edges }
-  }, [visible])
+  }, [visible, W, H])
+
+  const usedRings = useMemo(() => {
+    const map = new Map()
+    for (const n of layout.nodes) {
+      if (!map.has(n.ring.order)) map.set(n.ring.order, n.ring)
+    }
+    return [...map.values()].sort((a, b) => a.order - b.order)
+  }, [layout])
 
   const focusSet = useMemo(() => {
     if (!focusId) return null
@@ -1172,41 +1284,125 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
             viewBox={`0 0 ${W} ${H}`}
             preserveAspectRatio="xMidYMid meet"
             role="group"
-            aria-label={`Route memory graph with ${layout.nodes.length} nodes and ${layout.edges.length} edges`}
+            aria-label={`Planetary route memory galaxy with ${layout.nodes.length} nodes and ${layout.edges.length} edges`}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={stopDrag}
             onPointerCancel={stopDrag}
             onPointerLeave={stopDrag}
           >
-            <title>Route memory graph</title>
+            <title>Memory Universe galaxy</title>
             <desc>
-              Interactive constellation of routes and knowledge paths. Click a node to open details, or press Space to focus its
-              two-hop neighborhood. Drag to pan and scroll to zoom.
+              Live planetary map of routes and knowledge paths. Orbit rings group nodes by status; routes are planets, knowledge
+              paths are ringed planets, and usage adds moons. Click a node to open details, press Space to focus its two-hop
+              neighborhood. Drag to pan and scroll to zoom.
             </desc>
+            <defs>
+              {Object.entries(COLORS).map(([key, color]) => (
+                <React.Fragment key={key}>
+                  <radialGradient id={`planet-${key}`} cx="32%" cy="28%" r="78%">
+                    <stop offset="0%" stopColor="#ffffff" stopOpacity="0.95" />
+                    <stop offset="28%" stopColor={color} stopOpacity="1" />
+                    <stop offset="72%" stopColor={color} stopOpacity="0.78" />
+                    <stop offset="100%" stopColor="#020617" stopOpacity="0.96" />
+                  </radialGradient>
+                  <radialGradient id={`halo-${key}`}>
+                    <stop offset="0%" stopColor={color} stopOpacity="0.42" />
+                    <stop offset="55%" stopColor={color} stopOpacity="0.12" />
+                    <stop offset="100%" stopColor={color} stopOpacity="0" />
+                  </radialGradient>
+                </React.Fragment>
+              ))}
+              <radialGradient id="universe-core-glow">
+                <stop offset="0%" stopColor="#e0f2fe" stopOpacity="0.95" />
+                <stop offset="28%" stopColor="#38bdf8" stopOpacity="0.55" />
+                <stop offset="65%" stopColor="#6366f1" stopOpacity="0.18" />
+                <stop offset="100%" stopColor="#020617" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="universe-star-glow">
+                <stop offset="0%" stopColor="#bae6fd" stopOpacity="0.8" />
+                <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+              </radialGradient>
+            </defs>
             <g transform={`translate(${view.tx} ${view.ty}) scale(${view.scale})`}>
+              <g className="starfield" aria-hidden="true">
+                {stars.map((s, i) => (
+                  <circle
+                    key={i}
+                    className="star"
+                    cx={s.x}
+                    cy={s.y}
+                    r={s.r}
+                    style={{
+                      animationDelay: `${s.delay}s`,
+                      animationDuration: `${s.duration}s`,
+                      opacity: s.opacity,
+                    }}
+                  />
+                ))}
+              </g>
+              <g className="orbit-system" aria-hidden="true">
+                {usedRings.map((ring, idx) => (
+                  <ellipse
+                    key={ring.order}
+                    className={`orbit-ring orbit-ring-${idx % 4}`}
+                    cx={UNIVERSE_CX}
+                    cy={UNIVERSE_CY}
+                    rx={ring.rx}
+                    ry={ring.ry}
+                  />
+                ))}
+              </g>
+              <g className="memory-core" aria-hidden="true">
+                <circle cx={UNIVERSE_CX} cy={UNIVERSE_CY} r="96" fill="url(#universe-core-glow)" />
+                <circle cx={UNIVERSE_CX} cy={UNIVERSE_CY} r="34" fill="url(#universe-star-glow)" />
+                <circle className="core-star" cx={UNIVERSE_CX} cy={UNIVERSE_CY} r="15" />
+                <circle className="core-ring" cx={UNIVERSE_CX} cy={UNIVERSE_CY} r="28" />
+                <path
+                  className="core-spark"
+                  d={`M ${UNIVERSE_CX - 44} ${UNIVERSE_CY} H ${UNIVERSE_CX + 44} M ${UNIVERSE_CX} ${UNIVERSE_CY - 44} V ${UNIVERSE_CY + 44}`}
+                />
+                <text className="core-label" x={UNIVERSE_CX} y={UNIVERSE_CY + 66}>
+                  MEMORY CORE
+                </text>
+              </g>
               {layout.edges.map((e, i) => {
                 const a = layout.nodes[e.a]
                 const b = layout.nodes[e.b]
                 const dim = focusSet && !(focusSet.has(e.a) && focusSet.has(e.b))
+                const color =
+                  e.kind === 'derived_from' ? '#a78bfa' : e.kind === 'merged_into' ? '#f59e0b' : '#64748b'
                 return (
-                  <line
+                  <path
                     key={i}
-                    x1={a.x}
-                    y1={a.y}
-                    x2={b.x}
-                    y2={b.y}
-                    stroke={e.kind === 'derived_from' ? '#a78bfa' : e.kind === 'merged_into' ? '#f59e0b' : '#475569'}
-                    strokeWidth={e.kind === 'similar_to' ? 0.6 + e.weight * 2 : 1.4}
-                    strokeDasharray={e.kind === 'merged_into' ? '4 4' : undefined}
-                    opacity={dim ? 0.12 : 0.65}
+                    className={`edge edge-${e.kind}${e.kind === 'derived_from' ? ' edge-flow' : ''}`}
+                    d={universeEdgePath(a, b, e.kind)}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth={e.kind === 'similar_to' ? 0.7 + Math.min(1.6, e.weight || 0) : 1.5}
+                    strokeDasharray={e.kind === 'merged_into' ? '5 5' : undefined}
+                    opacity={dim ? 0.1 : e.kind === 'similar_to' ? 0.42 : 0.7}
                   />
                 )
               })}
               {layout.nodes.map((n, idx) => {
                 const dim = focusSet && !focusSet.has(idx)
                 const isPath = n.kind === 'path'
-                const radius = isPath ? 13 : 8 + Math.min(9, (n.uses || 0) * 1.5)
+                const radius = n.r
+                const color = COLORS[n.status] || '#64748b'
+                const gradientKey = COLORS[n.status] ? n.status : 'draft'
+                const tilt = ((idx * 47) % 70) - 35
+                const moons = Math.min(3, Math.max(0, Math.round(n.uses || 0)))
+                const labelBelow = n.y < 52
+                const labelOnLeft = n.x > UNIVERSE_CX + 40
+                const labelAnchor = labelBelow ? 'middle' : labelOnLeft ? 'end' : 'start'
+                const rawLabelX = labelBelow
+                  ? n.x
+                  : n.x + (labelOnLeft ? -1 : 1) * (radius + 8)
+                const labelX = Math.min(W - 8, Math.max(8, rawLabelX))
+                const labelY = labelBelow
+                  ? Math.min(H - 8, n.y + radius + 15)
+                  : Math.min(H - 8, Math.max(16, n.y + 4))
                 const open = () => {
                   if (isPath) onOpenPath(n.id)
                   else onOpenRoute(n.id)
@@ -1214,7 +1410,7 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
                 return (
                   <g
                     key={n.id}
-                    className="node"
+                    className={`node${isPath ? ' node-path' : ''}${focusId === n.id ? ' is-focused' : ''}`}
                     tabIndex={0}
                     role="button"
                     opacity={dim ? 0.16 : 1}
@@ -1240,17 +1436,60 @@ function Universe({ graph, paths, onOpenRoute, onOpenPath }) {
                     }}
                   >
                     <title>{`${n.label} — ${n.status} — score ${Number(n.score).toFixed(3)}`}</title>
-                    <circle cx={n.x} cy={n.y} r={Math.max(15, radius + 6)} fill="transparent" />
+                    <circle cx={n.x} cy={n.y} r={Math.max(20, radius + 10)} fill="transparent" />
+                    <circle
+                      className="planet-halo"
+                      cx={n.x}
+                      cy={n.y}
+                      r={radius * 2.9}
+                      fill={`url(#halo-${gradientKey})`}
+                    />
+                    {isPath && (
+                      <ellipse
+                        className="planet-ring"
+                        cx={n.x}
+                        cy={n.y}
+                        rx={radius * 1.85}
+                        ry={radius * 0.48}
+                        transform={`rotate(${tilt} ${n.x} ${n.y})`}
+                        stroke={color}
+                      />
+                    )}
+                    {n.pinned && (
+                      <circle className="planet-pin-ring" cx={n.x} cy={n.y} r={radius + 6} />
+                    )}
                     <circle
                       className={`node-core${n.status === 'verified' ? ' node-pulse' : ''}${focusId === n.id ? ' is-focused' : ''}`}
                       cx={n.x}
                       cy={n.y}
                       r={radius}
-                      fill={COLORS[n.status] || '#64748b'}
-                      stroke={n.pinned ? '#f8fafc' : 'transparent'}
-                      strokeWidth={n.pinned ? 2 : 0}
+                      fill={`url(#planet-${gradientKey})`}
+                      stroke={color}
+                      strokeOpacity="0.9"
+                      strokeWidth={n.pinned ? 2 : 1.2}
                     />
-                    <text className="node-label" x={n.x + radius + 5} y={n.y + 4}>{n.label.slice(0, 34)}</text>
+                    <circle
+                      className="planet-highlight"
+                      cx={n.x - radius * 0.32}
+                      cy={n.y - radius * 0.34}
+                      r={Math.max(1.5, radius * 0.18)}
+                    />
+                    {Array.from({ length: moons }).map((_, mi) => {
+                      const ang = (mi / Math.max(1, moons)) * Math.PI * 2 + idx * 0.7
+                      const dist = radius + 8 + mi * 4
+                      return (
+                        <circle
+                          key={mi}
+                          className="planet-moon"
+                          cx={n.x + Math.cos(ang) * dist}
+                          cy={n.y + Math.sin(ang) * dist * 0.72}
+                          r="1.7"
+                        />
+                      )
+                    })}
+                    <text className="node-label" x={labelX} y={labelY} textAnchor={labelAnchor}>
+                      {n.label.slice(0, 34)}
+                    </text>
                   </g>
                 )
               })}
@@ -1339,6 +1578,103 @@ function LatencyBars({ recalls }) {
         </>
       )}
     </svg>
+  )
+}
+
+function P95TrendChart({ days }) {
+  if (!days || days.length === 0) {
+    return (
+      <div className="empty-state-inline">
+        <p>No daily latency telemetry yet. Run a recall or benchmark to start the trend.</p>
+      </div>
+    )
+  }
+  const W = 640
+  const H = 220
+  const pad = { top: 24, right: 16, bottom: 32, left: 46 }
+  const iw = W - pad.left - pad.right
+  const ih = H - pad.top - pad.bottom
+  const p95 = days.map((d) => Math.max(0, Number(d.p95_latency_ms) || 0))
+  const avg = days.map((d) => Math.max(0, Number(d.avg_latency_ms) || 0))
+  const maxMs = Math.max(0.1, niceCeil(Math.max(0.1, ...p95, ...avg)))
+  const xOf = (i) => pad.left + (days.length === 1 ? iw / 2 : (i / (days.length - 1)) * iw)
+  const yOf = (ms) => pad.top + ih - (ms / maxMs) * ih
+  const p95Line = p95.map((v, i) => `${xOf(i)},${yOf(v)}`).join(' ')
+  const avgLine = avg.map((v, i) => `${xOf(i)},${yOf(v)}`).join(' ')
+  const grid = [0, 0.5, 1].map((f) => maxMs * f)
+  const first = p95[0]
+  const latest = p95[p95.length - 1]
+  const peak = Math.max(...p95)
+  const labelEvery = Math.max(1, Math.ceil(days.length / 6))
+
+  return (
+    <>
+      <svg
+        className="latency-svg"
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={`Daily p95 recall latency trend over ${days.length} day${days.length === 1 ? '' : 's'}. First ${fmtMs(first)}, latest ${fmtMs(latest)}, peak ${fmtMs(peak)}.`}
+      >
+        {grid.map((g) => (
+          <g key={g}>
+            <line className="lat-grid" x1={pad.left} x2={W - pad.right} y1={yOf(g)} y2={yOf(g)} />
+            <text className="lat-axis" x={pad.left - 8} y={yOf(g) + 3.5} textAnchor="end">
+              {axisNum(g)}
+            </text>
+          </g>
+        ))}
+        <text className="lat-axis" x={pad.left - 8} y={pad.top - 10} textAnchor="end">
+          ms
+        </text>
+        {days.length > 1 && (
+          <>
+            <polyline className="trend-avg" points={avgLine} />
+            <polyline className="trend-p95" points={p95Line} />
+          </>
+        )}
+        {days.map((d, i) => {
+          const showLabel = i === 0 || i === days.length - 1 || i % labelEvery === 0
+          return (
+            <g key={d.day}>
+              <title>{`${d.day} — p95 ${fmtMs(p95[i])} · avg ${fmtMs(avg[i])} · ${fmtInt(d.recalls)} recall${d.recalls === 1 ? '' : 's'}`}</title>
+              <circle className="trend-dot trend-dot-avg" cx={xOf(i)} cy={yOf(avg[i])} r="2.5" />
+              <circle className="trend-dot" cx={xOf(i)} cy={yOf(p95[i])} r="3.5" />
+              {showLabel && (
+                <text className="lat-label" x={xOf(i)} y={H - 12} textAnchor="middle">
+                  {String(d.day || '').slice(5)}
+                </text>
+              )}
+            </g>
+          )
+        })}
+      </svg>
+      <details className="trend-details">
+        <summary>Daily values table</summary>
+        <div className="table-wrap">
+          <table className="data-table">
+            <caption className="sr-only">Daily average and p95 recall latency</caption>
+            <thead>
+              <tr>
+                <th scope="col">Day</th>
+                <th scope="col" className="num">Recalls</th>
+                <th scope="col" className="num">Avg</th>
+                <th scope="col" className="num">p95</th>
+              </tr>
+            </thead>
+            <tbody>
+              {days.map((d) => (
+                <tr key={d.day}>
+                  <td className="nowrap">{d.day}</td>
+                  <td className="num mono">{fmtInt(d.recalls)}</td>
+                  <td className="num mono">{fmtMs(d.avg_latency_ms)}</td>
+                  <td className="num mono">{fmtMs(d.p95_latency_ms)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </>
   )
 }
 
@@ -1600,6 +1936,29 @@ function ImpactPanel({ routes, onNew }) {
             </figure>
           </div>
 
+          <figure className="chart-card">
+            <figcaption>
+              <div className="chart-head">
+                <div>
+                  <h3>P95 latency trend</h3>
+                  <p className="muted">Daily p95 recall latency from local telemetry, last {(d.daily || []).length} day(s).</p>
+                </div>
+                <div className="legend">
+                  <span className="legend-item">
+                    <i style={{ background: 'var(--accent)' }} /> p95
+                  </span>
+                  <span className="legend-item">
+                    <i style={{ background: 'var(--warning)' }} /> avg
+                  </span>
+                </div>
+              </div>
+            </figcaption>
+            <P95TrendChart days={d.daily || []} />
+            <p className="chart-note">
+              Measured engine time per recall. Exact daily values are available in the daily values table above.
+            </p>
+          </figure>
+
           <section aria-label="Recent recall telemetry">
             <div className="section-title">
               <Icon name="clock" size={14} /> Recent recalls <span className="count">{recent.length}</span>
@@ -1615,6 +1974,7 @@ function ImpactPanel({ routes, onNew }) {
                     <th scope="col" className="num">Library</th>
                     <th scope="col" className="num">Saved</th>
                     <th scope="col" className="num">Hits</th>
+                    <th scope="col" className="num" title="Scored candidates (full scan or FTS5 + dense prefilter)">Candidates</th>
                     <th scope="col" className="num">Latency</th>
                     <th scope="col">When</th>
                   </tr>
@@ -1633,6 +1993,16 @@ function ImpactPanel({ routes, onNew }) {
                         <td className="num mono">{hit ? fmtInt(r.baseline_tokens) : '—'}</td>
                         <td className="num mono saved">{hit ? `+${fmtInt(saved)}` : '0'}</td>
                         <td className="num mono">{r.hits}</td>
+                        <td
+                          className="num mono"
+                          title={
+                            r.prefilter_candidates != null
+                              ? `${r.prefilter_candidates} prefilter candidates${r.top_route ? ` · top ${r.top_route}` : ''}`
+                              : 'Full-scan path'
+                          }
+                        >
+                          {r.candidates}
+                        </td>
                         <td className="num mono">{fmtMs(r.latency_us / 1000)}</td>
                         <td className="muted nowrap">{fmtClock(r.created_at)}</td>
                       </tr>
@@ -1643,6 +2013,60 @@ function ImpactPanel({ routes, onNew }) {
             </div>
           </section>
 
+          <section aria-label="Eval run history">
+            <div className="section-title">
+              <Icon name="chart" size={14} /> Eval history <span className="count">{(d.eval_history || []).length}</span>
+            </div>
+            {(d.eval_history || []).length === 0 ? (
+              <div className="empty-state-inline">
+                <p>
+                  No eval runs stored yet. Run <code>smarttoken eval --file evals/golden.json</code> to record retrieval
+                  quality and latency history.
+                </p>
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <caption className="sr-only">Stored eval runs with ranking quality, latency and gate status</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">When</th>
+                      <th scope="col" className="num">Cases</th>
+                      <th scope="col" className="num">Pass@k</th>
+                      <th scope="col" className="num">Pass^k</th>
+                      <th scope="col" className="num">Precision@k</th>
+                      <th scope="col" className="num">Recall@k</th>
+                      <th scope="col" className="num">MRR</th>
+                      <th scope="col" className="num">p50</th>
+                      <th scope="col" className="num">p95</th>
+                      <th scope="col">Gate</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.eval_history.map((run) => (
+                      <tr key={run.id}>
+                        <td className="muted nowrap">{fmtClock(run.ran_at)}</td>
+                        <td className="num mono">{fmtInt(run.cases)}</td>
+                        <td className="num mono">{Number(run.pass_at_k).toFixed(2)}</td>
+                        <td className="num mono">{Number(run.pass_pow_k).toFixed(2)}</td>
+                        <td className="num mono">{Number(run.mean_precision_at_k).toFixed(2)}</td>
+                        <td className="num mono">{Number(run.mean_recall_at_k).toFixed(2)}</td>
+                        <td className="num mono">{Number(run.mrr).toFixed(2)}</td>
+                        <td className="num mono">{fmtMs(run.latency_p50_ms)}</td>
+                        <td className="num mono">{fmtMs(run.latency_p95_ms)}</td>
+                        <td>
+                          <span className={`tag ${run.gate_passed ? 'gate-pass' : 'gate-fail'}`}>
+                            {run.gate_passed ? 'PASS' : 'FAIL'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
           <p className="chart-note method">
             <strong>Method.</strong> Token counts use the same estimator as recall (characters ÷ 4 + 16). Baseline = every
             active route in this library at recall time; savings count only recalls that returned at least one hit. Read time
@@ -1651,6 +2075,654 @@ function ImpactPanel({ routes, onNew }) {
             logged as <code>[redacted]</code>.
           </p>
         </>
+      )}
+    </div>
+  )
+}
+
+const GUIDE_WORKFLOWS = [
+  {
+    id: 'coding-loop',
+    label: 'Coding loop',
+    title: 'Autonomous coding loop',
+    summary: 'Recall before coding, verify with real evidence, then record the outcome so the next recall ranks better.',
+    steps: [
+      {
+        icon: 'recall',
+        title: 'Recall',
+        detail: 'Call suggest_routes for a compact top-3 shortlist, then recall_route for the selected full route.',
+        code: 'suggest_routes → recall_route',
+      },
+      {
+        icon: 'routes',
+        title: 'Implement',
+        detail: 'Reuse the route steps and verify_cmd; adapt to the current repository and stack.',
+        code: 'smarttoken route find "..."',
+      },
+      {
+        icon: 'check',
+        title: 'Verify with evidence',
+        detail: 'Run the verification command and capture command, exit code, output excerpt or commit.',
+        code: 'report_outcome({ id, kind: "verify", evidence })',
+      },
+      {
+        icon: 'chart',
+        title: 'Learn & gate',
+        detail: 'Events update outcome stats and decayed confidence; eval keeps ranking quality honest.',
+        code: 'route evolve · eval --gate',
+      },
+    ],
+    loop: 'Outcome events feed the next recall score and confidence decay. Unverified work stays a draft; a human or evidence gate promotes it.',
+  },
+  {
+    id: 'hook-lifecycle',
+    label: 'Hook lifecycle',
+    title: 'Session hook lifecycle',
+    summary: 'Hooks are opt-in, profile-aware, bounded, and fail-open so an agent session never blocks on memory.',
+    steps: [
+      {
+        icon: 'play',
+        title: 'session-start',
+        detail: 'Injects recalled routes for the current task before the agent starts coding. Enabled in every profile.',
+        code: 'hook session-start --task "..." --budget 4000',
+      },
+      {
+        icon: 'compact',
+        title: 'pre-compact',
+        detail: 'Emits up to 3 bounded routes so verified context survives context compaction.',
+        code: 'hook pre-compact --task "..." --budget 2000',
+      },
+      {
+        icon: 'recall',
+        title: 'user-prompt',
+        detail: 'Optional advisory top-3 metadata suggestions on user prompts (strict profile only).',
+        code: 'SMARTTOKEN_HOOK_PROFILE=strict hook user-prompt',
+      },
+      {
+        icon: 'archive',
+        title: 'session-end',
+        detail: 'Saves a draft route from the session payload; verification still requires evidence.',
+        code: 'hook session-end --file payload.json',
+      },
+    ],
+    loop: 'Profiles: minimal = session-start · standard adds session-end + pre-compact · strict adds user-prompt. Disable with SMARTTOKEN_DISABLED_HOOKS; timeout with SMARTTOKEN_HOOK_TIMEOUT_MS; preview with --dry-run.',
+  },
+  {
+    id: 'eval-impact',
+    label: 'Eval & Impact',
+    title: 'Evidence-backed quality loop',
+    summary: 'Golden evaluation gates ranking quality while local telemetry shows context saved and measured recall latency.',
+    steps: [
+      {
+        icon: 'play',
+        title: 'Run eval',
+        detail: 'Reports precision@k, recall@k, MRR, pass@k, pass^k, measured latency p50/p95, tokens and evidence loss.',
+        code: 'smarttoken eval --file evals/golden.json',
+      },
+      {
+        icon: 'check',
+        title: 'Gate regression',
+        detail: 'Exits non-zero when ranked-quality metrics drop below the stored baseline.',
+        code: 'smarttoken eval --gate evals/baseline.json',
+      },
+      {
+        icon: 'chart',
+        title: 'Inspect impact',
+        detail: 'Local telemetry: tokens saved, latency p50/p95, daily p95 trend, recent recalls and eval history.',
+        code: 'smarttoken impact',
+      },
+      {
+        icon: 'layers',
+        title: 'Retain & prune',
+        detail: 'Keep the local database small with retention pruning; savings and read-time stay labeled as estimates.',
+        code: 'smarttoken impact --prune-days 30',
+      },
+    ],
+    loop: 'Latency is machine-dependent and not gated. Benchmark calls are synthetic, not real agent traffic; read-time and speedup assume 1,000 tokens/s prefill.',
+  },
+  {
+    id: 'vault-coexistence',
+    label: 'Vault & safety',
+    title: 'Portable memory & safety checks',
+    summary: 'Move verified routes between repositories or machines with integrity checks and merge-only imports.',
+    steps: [
+      {
+        icon: 'routes',
+        title: 'Export bundle',
+        detail: 'Writes markdown routes/paths plus manifest.json with file list, sizes, SHA-256 hashes and version.',
+        code: 'smarttoken vault export ./vault',
+      },
+      {
+        icon: 'layers',
+        title: 'Verify bundle',
+        detail: 'Import validates manifest version, bounds, safe paths, file sizes, hashes and secret patterns before any write.',
+        code: 'manifest.json · sha256 · scan_secrets',
+      },
+      {
+        icon: 'check',
+        title: 'Merge safely',
+        detail: 'Adds new ids and skips existing ids by default; --overwrite updates only when asked. Never hard deletes.',
+        code: 'smarttoken vault import ./vault',
+      },
+      {
+        icon: 'pin',
+        title: 'Diagnose',
+        detail: 'Read-only doctor reports SQLite integrity, route↔FTS↔vector drift, DB size and prune hints.',
+        code: 'smarttoken doctor',
+      },
+    ],
+    loop: 'SmartToken coexists with ACS: it never writes ACS/9Router data. Use smarttoken acs preflight|install|sync|status|verify|uninstall for merge-only config integration.',
+  },
+]
+
+const MCP_SNIPPET = `{
+  "mcpServers": {
+    "smarttoken": {
+      "command": "smarttoken",
+      "args": ["mcp"],
+      "env": { "SMARTTOKEN_ROOT": "<repo>" }
+    }
+  }
+}`
+
+const AGENT_LOOP_SNIPPET = `1. suggest_routes({ query, persona })
+2. recall_route({ query, budget_tokens })
+3. implement route steps + verify_cmd
+4. report_outcome({ id, kind: "verify", evidence })`
+
+const HOOK_SNIPPET = `# Generated under .smarttoken/clients/hooks/
+SMARTTOKEN_HOOK_PROFILE=standard \\
+  smarttoken hook session-start --task "cors preflight" --budget 4000
+
+smarttoken hook pre-compact --task "cors preflight" --budget 2000
+SMARTTOKEN_HOOK_PROFILE=strict \\
+  smarttoken hook user-prompt --prompt "cors preflight"`
+
+const VAULT_CLI_SNIPPET = `smarttoken vault export ./vault --scope project
+smarttoken vault import ./vault            # verify + merge
+smarttoken eval --gate evals/baseline.json
+smarttoken doctor`
+
+const RUNTIME_CHECK_SNIPPET = `# Windows PowerShell
+Get-Process smarttoken,smarttoken-desktop -ErrorAction SilentlyContinue
+curl http://127.0.0.1:4317/api/v1/status
+
+# CLI diagnostics (reads the local DB; no server needed)
+smarttoken doctor`
+
+function GuidesPanel({ status, online, isDesktop, onRefresh, onServerStopped }) {
+  const [workflowId, setWorkflowId] = useState('coding-loop')
+  const [confirmAction, setConfirmAction] = useState(null)
+  const [controlBusy, setControlBusy] = useState('')
+  const [runtimeNote, setRuntimeNote] = useState('')
+  const [runtimeErr, setRuntimeErr] = useState('')
+  const workflow = GUIDE_WORKFLOWS.find((w) => w.id === workflowId) || GUIDE_WORKFLOWS[0]
+
+  const runtimeControl = async (action, body) => {
+    setControlBusy(action)
+    setRuntimeErr('')
+    setRuntimeNote('')
+    try {
+      const res = await api(`/runtime/${action}`, {
+        method: 'POST',
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      })
+      if (action === 'pause') {
+        setRuntimeNote('Automation paused. Hooks, proxy and MCP retrieval now skip SmartToken; data stays intact.')
+        await onRefresh?.()
+      } else if (action === 'resume') {
+        setRuntimeNote('Automation resumed.')
+        await onRefresh?.()
+      } else if (action === 'autostart') {
+        setRuntimeNote(
+          res.enabled
+            ? 'Auto-start enabled. SmartToken starts hidden when you log in.'
+            : 'Auto-start disabled. No login entry remains.'
+        )
+        await onRefresh?.()
+      } else if (action === 'stop' || action === 'quit') {
+        setRuntimeNote(action === 'stop' ? 'Server is stopping…' : 'Quitting SmartToken…')
+        if (action === 'quit') {
+          const tauri = typeof window !== 'undefined' ? window.__TAURI_INTERNALS__ : null
+          if (tauri?.invoke) {
+            try {
+              await tauri.invoke('quit_app')
+            } catch {
+              /* fall back to window.close below */
+            }
+          } else if (typeof window !== 'undefined') {
+            window.setTimeout(() => {
+              try {
+                window.close()
+              } catch {
+                /* browsers may block closing tabs not opened by script */
+              }
+            }, 300)
+          }
+        }
+        window.setTimeout(() => {
+          if (onServerStopped) onServerStopped()
+          else onRefresh?.()
+        }, 700)
+      }
+    } catch (e) {
+      setRuntimeErr(e.message)
+    } finally {
+      setControlBusy('')
+    }
+  }
+
+  const selectWorkflow = (id, focus = false) => {
+    setWorkflowId(id)
+    if (focus && typeof document !== 'undefined') {
+      window.requestAnimationFrame(() => document.getElementById(`wf-tab-${id}`)?.focus())
+    }
+  }
+
+  const onWorkflowKeyDown = (event) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+    event.preventDefault()
+    const idx = GUIDE_WORKFLOWS.findIndex((w) => w.id === workflowId)
+    const delta = event.key === 'ArrowRight' ? 1 : -1
+    const next = GUIDE_WORKFLOWS[(idx + delta + GUIDE_WORKFLOWS.length) % GUIDE_WORKFLOWS.length]
+    selectWorkflow(next.id, true)
+  }
+
+  return (
+    <div className="panel guides">
+      <div className="toolbar guides-hero">
+        <div className="field-grow toolbar-text">
+          <strong>Guides &amp; Documentation</strong>
+          <span className="muted">Technical integration guides and autonomous agent workflows</span>
+        </div>
+        <div className="guides-hero-actions">
+          <span className="tag guide-version">
+            <Icon name="book" size={12} /> v0.2.0
+          </span>
+          <button type="button" onClick={onRefresh}>
+            <Icon name="refresh" size={13} /> Check status
+          </button>
+        </div>
+      </div>
+
+      <section className="guide-section" aria-labelledby="runtime-heading">
+        <div className="section-title" id="runtime-heading">
+          <Icon name="clock" size={14} /> Runtime status
+        </div>
+        <div className="runtime-grid">
+          <article
+            className={`runtime-card ${
+              online ? (status?.paused ? 'is-paused' : 'is-online') : 'is-offline'
+            }`}
+          >
+            <div className="runtime-card-head">
+              <span className="runtime-icon">
+                <Icon name="layers" size={15} />
+              </span>
+              <div className="runtime-card-title">
+                <h3>API server</h3>
+                <span className="muted">
+                  {online
+                    ? status?.paused
+                      ? 'Running · automation paused'
+                      : 'Running · HTTP + GUI + /mcp'
+                    : 'Not reachable'}
+                </span>
+              </div>
+              <span className="runtime-badge">
+                {online ? (status?.paused ? 'PAUSED' : 'LIVE') : 'DOWN'}
+              </span>
+            </div>
+            {online && status ? (
+              <dl className="runtime-meta">
+                <div>
+                  <dt>Version</dt>
+                  <dd>{status.version}</dd>
+                </div>
+                <div>
+                  <dt>PID</dt>
+                  <dd>{status.runtime?.pid ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt>Started</dt>
+                  <dd>{status.runtime?.started_at ? fmtClock(status.runtime.started_at) : '—'}</dd>
+                </div>
+                <div>
+                  <dt>Uptime</dt>
+                  <dd>{fmtUptime(status.runtime?.uptime_seconds)}</dd>
+                </div>
+                <div>
+                  <dt>Workspace</dt>
+                  <dd title={status.root}>{shortQuery(status.root, 44)}</dd>
+                </div>
+                <div>
+                  <dt>Data</dt>
+                  <dd>
+                    {fmtInt(status.routes)} routes · {fmtInt(status.paths)} paths
+                  </dd>
+                </div>
+              </dl>
+            ) : (
+              <p className="muted">
+                Cannot reach <code>/api/v1/status</code>. Start it with <code>smarttoken serve --port 4317</code>.
+              </p>
+            )}
+            <div className="runtime-actions" role="group" aria-label="Server controls">
+              <button
+                type="button"
+                onClick={() => runtimeControl(status?.paused ? 'resume' : 'pause')}
+                disabled={!online || !!controlBusy}
+              >
+                <Icon name={status?.paused ? 'play' : 'clock'} size={13} />{' '}
+                {status?.paused ? 'Resume' : 'Pause'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmAction('stop')}
+                disabled={!online || !!controlBusy}
+              >
+                Stop server
+              </button>
+              <button
+                type="button"
+                className="danger-ghost"
+                onClick={() => setConfirmAction('quit')}
+                disabled={!online || !!controlBusy}
+              >
+                Quit
+              </button>
+            </div>
+            <div className="runtime-autostart">
+              <div className="runtime-autostart-copy">
+                <strong>Start on login</strong>
+                <span className="muted">
+                  {status?.autostart?.enabled
+                    ? `Enabled · ${shortQuery(status.autostart.path, 38)}`
+                    : 'Disabled — auto-start off by default'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  runtimeControl('autostart', { enabled: !status?.autostart?.enabled })
+                }
+                disabled={!online || !!controlBusy}
+                aria-pressed={!!status?.autostart?.enabled}
+              >
+                {status?.autostart?.enabled ? 'Disable auto-start' : 'Enable auto-start'}
+              </button>
+            </div>
+            <p className="guide-footnote muted">
+              Health check from terminal: <code>curl http://127.0.0.1:4317/api/v1/status</code>
+            </p>
+          </article>
+
+          <article className={`runtime-card ${isDesktop ? 'is-online' : 'is-neutral'}`}>
+            <div className="runtime-card-head">
+              <span className="runtime-icon">
+                <Icon name="board" size={15} />
+              </span>
+              <div className="runtime-card-title">
+                <h3>Interface</h3>
+                <span className="muted">{isDesktop ? 'Desktop shell detected' : 'Web browser session'}</span>
+              </div>
+              <span className="runtime-badge">{isDesktop ? 'DESKTOP' : 'WEB'}</span>
+            </div>
+            <p className="muted">
+              {isDesktop
+                ? 'Running inside the Tauri desktop window; it still talks to the local API at 127.0.0.1:4317.'
+                : 'Running in a browser tab served by smarttoken serve. The optional Tauri shell loads the same web/dist.'}
+            </p>
+            <ul className="guide-list">
+              <li>Detected client-side via Tauri globals (<code>window.__TAURI_INTERNALS__</code>).</li>
+              <li>
+                CLI commands are one-shot; long-running processes are <code>serve</code>, <code>proxy</code>, and{' '}
+                <code>mcp</code> (stdio).
+              </li>
+            </ul>
+          </article>
+
+          <article className="runtime-card is-neutral">
+            <div className="runtime-card-head">
+              <span className="runtime-icon">
+                <Icon name="chart" size={15} />
+              </span>
+              <div className="runtime-card-title">
+                <h3>CLI &amp; processes</h3>
+                <span className="muted">On-demand commands</span>
+              </div>
+              <span className="runtime-badge">CLI</span>
+            </div>
+            <p className="muted">
+              To confirm a running process or desktop shell from the terminal, use these checks. <code>doctor</code> checks
+              local data integrity and does not require the server.
+            </p>
+            <div className="code-block">
+              <CopyButton text={RUNTIME_CHECK_SNIPPET} label="Copy process checks" />
+              <pre className="code">{RUNTIME_CHECK_SNIPPET}</pre>
+            </div>
+          </article>
+        </div>
+        {runtimeErr && (
+          <div className="alert error" role="alert">
+            <Icon name="alert" size={15} /> {runtimeErr}
+          </div>
+        )}
+        {runtimeNote && (
+          <div className="alert success" role="status">
+            <Icon name="check" size={15} /> {runtimeNote}
+          </div>
+        )}
+      </section>
+
+      <section className="guide-section" aria-labelledby="workflow-heading">
+        <div className="section-title" id="workflow-heading">
+          <Icon name="layers" size={14} /> Workflow visualizer
+        </div>
+        <div className="workflow-switch" role="tablist" aria-label="Choose workflow">
+          {GUIDE_WORKFLOWS.map((w) => (
+            <button
+              type="button"
+              key={w.id}
+              id={`wf-tab-${w.id}`}
+              role="tab"
+              aria-selected={workflowId === w.id}
+              aria-controls="wf-panel"
+              tabIndex={workflowId === w.id ? 0 : -1}
+              className="workflow-tab"
+              onClick={() => selectWorkflow(w.id)}
+              onKeyDown={onWorkflowKeyDown}
+            >
+              {w.label}
+            </button>
+          ))}
+        </div>
+        <div
+          className="workflow-card"
+          id="wf-panel"
+          role="tabpanel"
+          aria-labelledby={`wf-tab-${workflow.id}`}
+        >
+          <div className="workflow-head">
+            <h3>{workflow.title}</h3>
+            <p className="muted">{workflow.summary}</p>
+          </div>
+          <ol className="workflow-steps" aria-label={`${workflow.title} steps`}>
+            {workflow.steps.map((step) => (
+              <li className="workflow-step" key={step.title}>
+                <div className="workflow-node">
+                  <span className="workflow-icon">
+                    <Icon name={step.icon} size={16} />
+                  </span>
+                  <strong>{step.title}</strong>
+                  <p>{step.detail}</p>
+                  <code className="workflow-code">{step.code}</code>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <div className="workflow-loop" role="note">
+            <Icon name="refresh" size={14} />
+            <span>{workflow.loop}</span>
+          </div>
+        </div>
+      </section>
+
+      <section className="guide-section" aria-labelledby="integration-heading">
+        <div className="section-title" id="integration-heading">
+          <Icon name="book" size={14} /> Technical integration guides
+        </div>
+        <div className="guide-grid">
+          <article className="guide-card">
+            <div className="guide-card-head">
+              <h3>MCP integration</h3>
+              <span className="tag">stdio + HTTP</span>
+            </div>
+            <p className="muted">
+              Register the stdio server in OpenCode, Claude Code, Codex, Antigravity, Cursor or Gemini CLI. The HTTP
+              endpoint is <code>/mcp</code> on the local server; protect it with <code>SMARTTOKEN_TOKEN</code> when needed.
+            </p>
+            <div className="code-block">
+              <CopyButton text={MCP_SNIPPET} label="Copy MCP config" />
+              <pre className="code">{MCP_SNIPPET}</pre>
+            </div>
+            <ul className="guide-list">
+              <li><code>suggest_routes</code> — top-3 metadata-only suggestions, re-verified against the store.</li>
+              <li><code>recall_route</code> — full ranked routes packed within a token budget.</li>
+              <li><code>save_route</code>, <code>report_outcome</code>, <code>get_route</code>, <code>list_routes</code>.</li>
+            </ul>
+          </article>
+
+          <article className="guide-card">
+            <div className="guide-card-head">
+              <h3>Autonomous agent contract</h3>
+              <span className="tag">evidence first</span>
+            </div>
+            <p className="muted">
+              Keep the loop deterministic: recall before coding, adapt the route, verify with a real command, then
+              report the outcome. Never promote a route without evidence.
+            </p>
+            <div className="code-block">
+              <CopyButton text={AGENT_LOOP_SNIPPET} label="Copy agent loop" />
+              <pre className="code">{AGENT_LOOP_SNIPPET}</pre>
+            </div>
+            <ul className="guide-list">
+              <li>Agent proposes; engine validates; human decides on ambiguous changes.</li>
+              <li>Secret patterns are rejected on write and redacted in recall telemetry.</li>
+              <li><code>draft → testing → verified → stale → archived</code>; archive is reversible, never hard delete.</li>
+            </ul>
+          </article>
+
+          <article className="guide-card">
+            <div className="guide-card-head">
+              <h3>Hooks &amp; profiles</h3>
+              <span className="tag">fail-open</span>
+            </div>
+            <p className="muted">
+              Generated scripts and Claude snippets live under <code>.smarttoken/clients/hooks/</code>. The installer
+              merges with a backup and never overwrites existing user hooks or MCP entries.
+            </p>
+            <div className="table-wrap">
+              <table className="data-table guide-table">
+                <caption className="sr-only">Hook profiles and enabled hooks</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Profile</th>
+                    <th scope="col">Enabled hooks</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>minimal</code></td>
+                    <td>session-start</td>
+                  </tr>
+                  <tr>
+                    <td><code>standard</code></td>
+                    <td>session-start, session-end, pre-compact</td>
+                  </tr>
+                  <tr>
+                    <td><code>strict</code></td>
+                    <td>all of standard + user-prompt</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="code-block">
+              <CopyButton text={HOOK_SNIPPET} label="Copy hook examples" />
+              <pre className="code">{HOOK_SNIPPET}</pre>
+            </div>
+            <p className="guide-footnote muted">
+              <code>SMARTTOKEN_DISABLED_HOOKS</code> accepts a comma list or <code>*</code>; <code>--dry-run</code> prints
+              the planned action without touching the store; <code>SMARTTOKEN_HOOK_TIMEOUT_MS</code> bounds execution.
+            </p>
+          </article>
+
+          <article className="guide-card">
+            <div className="guide-card-head">
+              <h3>CLI, vault &amp; coexistence</h3>
+              <span className="tag">local-only</span>
+            </div>
+            <p className="muted">
+              Use CLI commands for scripted workflows, portable bundles and read-only diagnostics. SmartToken keeps its
+              own <code>.smarttoken/</code> data and never writes ACS or 9Router databases.
+            </p>
+            <div className="code-block">
+              <CopyButton text={VAULT_CLI_SNIPPET} label="Copy CLI workflow" />
+              <pre className="code">{VAULT_CLI_SNIPPET}</pre>
+            </div>
+            <ul className="guide-list">
+              <li><code>vault import</code> verifies every hash, size, path and secret scan before writing.</li>
+              <li><code>route evolve</code> recomputes decayed confidence; <code>route prune</code> only archives or marks stale.</li>
+              <li><code>smarttoken doctor</code> is read-only: integrity, drift, DB size, prune hints.</li>
+              <li>ACS coexistence: <code>smarttoken acs preflight|install|sync|status|verify|uninstall</code>.</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <aside className="guide-rules" aria-label="Safety guardrails">
+        <div className="section-title">
+          <Icon name="check" size={14} /> Guardrails
+        </div>
+        <div className="guide-rules-grid">
+          <span><strong>Zero-LLM default</strong> deterministic recall, scoring and compaction.</span>
+          <span><strong>Evidence gate</strong> verified requires non-empty verify evidence.</span>
+          <span><strong>No hard delete</strong> archive, stale and prune are reversible.</span>
+          <span><strong>Secrets blocked</strong> scan on write, vault import and telemetry redaction.</span>
+          <span><strong>Bounded outputs</strong> suggestions ≤3, hooks bounded, doctor ≤12 lines.</span>
+          <span><strong>Local data</strong> project files in <code>.smarttoken/</code>; no ACS data writes.</span>
+        </div>
+      </aside>
+
+      {confirmAction && (
+        <Modal
+          title={confirmAction === 'stop' ? 'Stop SmartToken server?' : 'Quit SmartToken?'}
+          onClose={() => setConfirmAction(null)}
+          width={460}
+        >
+          <p className="helper">
+            {confirmAction === 'stop'
+              ? 'The HTTP API, dashboard and HTTP MCP will stop. Local data and drafts stay intact; restart with `smarttoken serve --port 4317`.'
+              : 'The server will shut down and the desktop shell (if used) will close. Local data stays intact.'}
+          </p>
+          <div className="modal-actions">
+            <button type="button" onClick={() => setConfirmAction(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className={confirmAction === 'stop' ? 'primary' : 'danger-ghost'}
+              onClick={() => {
+                const action = confirmAction
+                setConfirmAction(null)
+                runtimeControl(action)
+              }}
+              disabled={!!controlBusy}
+            >
+              {confirmAction === 'stop' ? 'Stop server' : 'Quit app'}
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   )
@@ -1725,7 +2797,10 @@ export default function App() {
   const [showToken, setShowToken] = useState(false)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
+  const [online, setOnline] = useState(false)
   const [hasToken, setHasToken] = useState(!!localStorage.getItem('smarttoken_token'))
+  const isDesktop =
+    typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__)
 
   const refresh = async () => {
     try {
@@ -1734,8 +2809,10 @@ export default function App() {
       setRoutes(rl.routes)
       setGraph(gr)
       setPaths(pl.paths || [])
+      setOnline(true)
       setErr('')
     } catch (e) {
+      setOnline(false)
       setErr(e.message)
     } finally {
       setLoading(false)
@@ -1744,6 +2821,18 @@ export default function App() {
   useEffect(() => {
     refresh()
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => {
+    const id = window.setInterval(async () => {
+      try {
+        const st = await api('/status')
+        setStatus(st)
+        setOnline(true)
+      } catch {
+        setOnline(false)
+      }
+    }, 15000)
+    return () => window.clearInterval(id)
   }, [])
 
   const onEvent = async (id, kind, evidence) => {
@@ -1757,6 +2846,12 @@ export default function App() {
     setHasToken(!!next)
     refresh()
   }
+
+  const markOffline = () => {
+    setOnline(false)
+    setStatus(null)
+  }
+  const paused = Boolean(status?.paused)
 
   return (
     <div className="app">
@@ -1785,6 +2880,28 @@ export default function App() {
         </nav>
 
         <div className="head-right">
+          <span
+            className={`runtime-chip ${
+              online ? (paused ? 'is-paused' : 'is-online') : 'is-offline'
+            }`}
+            role="status"
+            title={
+              online && status
+                ? `SmartToken ${status.version} · pid ${status.runtime?.pid ?? '—'} · uptime ${fmtUptime(status.runtime?.uptime_seconds)}${paused ? ' · automation paused' : ''}`
+                : 'API server unreachable'
+            }
+          >
+            <span className="runtime-dot" aria-hidden="true" />
+            <span className="runtime-label">
+              {online ? (paused ? 'API paused' : 'API live') : 'API offline'}
+            </span>
+          </span>
+          {isDesktop && (
+            <span className="runtime-chip is-desktop" title="Running inside the desktop shell (Tauri)">
+              <Icon name="layers" size={12} />
+              <span className="runtime-label">Desktop</span>
+            </span>
+          )}
           {status?.root && (
             <span className="workspace-chip" title={status.root}>
               <Icon name="folder" size={13} /> <span className="workspace-path">{status.root}</span>
@@ -1858,6 +2975,15 @@ export default function App() {
                   setOpenId(id)
                 }}
                 onOpenPath={setOpenPathId}
+              />
+            )}
+            {tab === 'guides' && (
+              <GuidesPanel
+                status={status}
+                online={online}
+                isDesktop={isDesktop}
+                onRefresh={refresh}
+                onServerStopped={markOffline}
               />
             )}
           </>

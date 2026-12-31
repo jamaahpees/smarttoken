@@ -100,6 +100,12 @@ const ICON_PATHS = {
     </>
   ),
   play: <path d="M7 4l13 8-13 8z" />,
+  book: (
+    <>
+      <path d="M4 5a2 2 0 0 1 2-2h5v18H6a2 2 0 0 1-2-2z" />
+      <path d="M13 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5z" />
+    </>
+  ),
 }
 
 export function Icon({ name, size = 16, className = '' }) {

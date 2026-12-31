@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use smarttoken_core::{RecallQuery, RouteDraft, Store, StoreError};
+use smarttoken_core::{EvalRunRecord, RecallQuery, RouteDraft, Store, StoreError};
 
 fn tmp_root(tag: &str) -> std::path::PathBuf {
     let nanos = SystemTime::now()
@@ -214,6 +214,79 @@ fn recall_log_redacts_secret_queries() {
     let report = store.impact().unwrap();
     assert_eq!(report.recalls, 1);
     assert_eq!(report.recent[0].query, "[redacted]");
+}
+
+#[test]
+fn impact_exposes_trend_eval_history_and_prunes_telemetry() {
+    let root = tmp_root("impact-ext");
+    let store = Store::open(&root).unwrap();
+    let r = store
+        .add_route(draft("CORS preflight fails", &["node"]))
+        .unwrap();
+    store
+        .recall(&RecallQuery {
+            query: "cors preflight".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let report = store.impact().unwrap();
+    assert_eq!(report.daily.len(), 1);
+    assert!(report.daily[0].p95_latency_ms >= 0.0);
+    assert!(report.daily[0].p95_latency_ms.is_finite());
+    assert_eq!(report.recent.len(), 1);
+    assert_eq!(report.recent[0].top_route.as_deref(), Some(r.id.as_str()));
+    assert!(report.recent[0].prefilter_candidates.is_none());
+    assert!(!report.recent[0].cache_hit);
+
+    let record = |passed: bool| EvalRunRecord {
+        cases: 10,
+        passed: if passed { 10 } else { 5 },
+        pass_rate: if passed { 1.0 } else { 0.5 },
+        mean_precision_at_k: 0.8,
+        mean_recall_at_k: 0.9,
+        mrr: 0.85,
+        pass_at_k: 1.0,
+        pass_pow_k: 1.0,
+        latency_p50_ms: 0.2,
+        latency_p95_ms: 0.4,
+        gate_passed: passed,
+    };
+    store.record_eval_run(&record(true)).unwrap();
+    store.record_eval_run(&record(false)).unwrap();
+    let report = store.impact().unwrap();
+    assert_eq!(report.eval_history.len(), 2);
+    assert_eq!(report.eval_history[0].passed, 5, "newest first");
+    assert!(!report.eval_history[0].gate_passed);
+    assert_eq!(store.prune_eval_runs(1).unwrap(), 1);
+    assert_eq!(store.eval_history(10).unwrap().len(), 1);
+
+    // Retention prune removes old recall logs only.
+    store
+        .conn
+        .execute(
+            "INSERT INTO recall_log(query, tokens_used, budget_tokens, hits, candidates,
+                baseline_tokens, latency_us, created_at)
+             VALUES('old', 1, 1, 0, 0, 0, 100, '2000-01-01T00:00:00+00:00')",
+            [],
+        )
+        .unwrap();
+    assert_eq!(store.prune_recall_log(30).unwrap(), 1);
+    assert_eq!(store.impact().unwrap().recalls, 1);
+}
+
+#[test]
+fn runtime_pause_flag_persists_in_meta() {
+    let root = tmp_root("pause");
+    let store = Store::open(&root).unwrap();
+    assert!(!store.is_paused().unwrap());
+    store.set_paused(true).unwrap();
+    assert!(store.is_paused().unwrap());
+    // Persists across a fresh open of the same store.
+    drop(store);
+    let reopened = Store::open(&root).unwrap();
+    assert!(reopened.is_paused().unwrap());
+    reopened.set_paused(false).unwrap();
+    assert!(!reopened.is_paused().unwrap());
 }
 
 #[test]

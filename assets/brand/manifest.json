@@ -56,9 +56,32 @@
     }
   ],
   "icons": {
-    "dir": "desktop/src-tauri/icons",
-    "files": ["32x32.png", "128x128.png", "128x128@2x.png", "icon.ico", "icon.png"],
-    "source": "assets/brand/logo.png"
+    "source": "assets/generated/smarttoken_app-icon_20261230-140342_01.png",
+    "brand_dir": "assets/brand/icons",
+    "brand_files": [
+      "icon-16.png",
+      "icon-24.png",
+      "icon-32.png",
+      "icon-48.png",
+      "icon-64.png",
+      "icon-128.png",
+      "icon-256.png",
+      "icon-512.png",
+      "icon-1024.png",
+      "icon.ico",
+      "icon.icns"
+    ],
+    "web_files": [
+      "favicon.ico",
+      "favicon-16x16.png",
+      "favicon-32x32.png",
+      "apple-touch-icon.png",
+      "brand/favicon.png",
+      "brand/favicon-192x192.png"
+    ],
+    "desktop_dir": "desktop/src-tauri/icons",
+    "desktop_platforms": ["Windows ico + Store logos", "macOS icns", "Linux png", "iOS AppIcon set", "Android mipmaps"],
+    "generator": "scripts/generate_icons.py (brand/web sizes) + `cd desktop && npx tauri icon <1024px source>` (all platforms)"
   },
   "notes": "Static brand assets only. No runtime image generation; no API keys stored."
 }

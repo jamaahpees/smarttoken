@@ -20,6 +20,19 @@ pub struct Route {
     pub body: String,
     #[serde(default)]
     pub score: f64,
+    #[serde(default = "default_confidence")]
+    pub confidence: f64,
+}
+
+fn default_confidence() -> f64 {
+    0.5
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RouteStats {
+    pub ok: u32,
+    pub fail: u32,
+    pub last_success_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,6 +129,12 @@ pub struct RecallLog {
     pub candidates: usize,
     pub baseline_tokens: usize,
     pub latency_us: i64,
+    #[serde(default)]
+    pub prefilter_candidates: Option<usize>,
+    #[serde(default)]
+    pub top_route: Option<String>,
+    #[serde(default)]
+    pub cache_hit: bool,
     pub created_at: String,
 }
 
@@ -127,7 +146,45 @@ pub struct DailyImpact {
     pub baseline_tokens: usize,
     pub tokens_saved: usize,
     pub avg_latency_ms: f64,
+    pub p95_latency_ms: f64,
     pub avg_hits: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvalRunRecord {
+    pub cases: usize,
+    pub passed: usize,
+    pub pass_rate: f64,
+    pub mean_precision_at_k: f64,
+    pub mean_recall_at_k: f64,
+    pub mrr: f64,
+    pub pass_at_k: f64,
+    pub pass_pow_k: f64,
+    pub latency_p50_ms: f64,
+    pub latency_p95_ms: f64,
+    #[serde(default = "default_true")]
+    pub gate_passed: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvalRun {
+    pub id: i64,
+    pub ran_at: String,
+    pub cases: usize,
+    pub passed: usize,
+    pub pass_rate: f64,
+    pub mean_precision_at_k: f64,
+    pub mean_recall_at_k: f64,
+    pub mrr: f64,
+    pub pass_at_k: f64,
+    pub pass_pow_k: f64,
+    pub latency_p50_ms: f64,
+    pub latency_p95_ms: f64,
+    pub gate_passed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,6 +214,63 @@ pub struct ImpactReport {
     pub assumed_tokens_per_sec: u32,
     pub daily: Vec<DailyImpact>,
     pub recent: Vec<RecallLog>,
+    pub eval_history: Vec<EvalRun>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LifecycleChange {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PruneReport {
+    pub threshold: f64,
+    pub applied: bool,
+    pub candidates: Vec<LifecycleChange>,
+    pub kept: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvolveReport {
+    pub checked: usize,
+    pub transitions: Vec<LifecycleChange>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VaultFilter {
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultFileEntry {
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultManifest {
+    pub format: String,
+    pub version: u32,
+    pub exported_at: String,
+    pub routes: usize,
+    pub paths: usize,
+    pub files: Vec<VaultFileEntry>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VaultImportReport {
+    pub imported_routes: usize,
+    pub skipped_routes: usize,
+    pub imported_paths: usize,
+    pub skipped_paths: usize,
+    pub files_verified: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

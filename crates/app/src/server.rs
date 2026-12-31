@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use axum::extract::{Path as AxPath, Query, Request, State};
-use axum::http::{header, StatusCode, Uri};
+use axum::http::{header, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -13,6 +14,19 @@ use smarttoken_core::recall::{score_route, similarity, tokenize};
 use smarttoken_core::{Graph, GraphEdge, GraphNode, RecallQuery, RouteDraft, Store};
 
 pub type AppState = Arc<Mutex<Store>>;
+
+struct ServerRuntime {
+    started_at: String,
+    started: Instant,
+}
+
+fn server_runtime() -> &'static ServerRuntime {
+    static RUNTIME: OnceLock<ServerRuntime> = OnceLock::new();
+    RUNTIME.get_or_init(|| ServerRuntime {
+        started_at: chrono::Utc::now().to_rfc3339(),
+        started: Instant::now(),
+    })
+}
 
 pub struct ApiError(pub StatusCode, pub String);
 
@@ -37,6 +51,7 @@ fn internal<E: std::fmt::Display>(e: E) -> ApiError {
 }
 
 pub fn router(state: AppState) -> Router {
+    let _ = server_runtime();
     let api = Router::new()
         .route("/status", get(status))
         .route("/routes", get(list_routes).post(create_route))
@@ -48,13 +63,65 @@ pub fn router(state: AppState) -> Router {
         .route("/paths", get(list_paths))
         .route("/graph", get(graph))
         .route("/impact", get(impact))
+        .route("/runtime/pause", post(runtime_pause))
+        .route("/runtime/resume", post(runtime_resume))
+        .route("/runtime/stop", post(runtime_stop))
+        .route("/runtime/quit", post(runtime_quit))
+        .route("/runtime/autostart", post(runtime_autostart))
         .with_state(state.clone());
     Router::new()
         .nest("/api/v1", api)
         .route("/mcp", post(mcp_http))
         .layer(middleware::from_fn(auth_middleware))
+        .layer(middleware::from_fn(cors_middleware))
         .fallback(static_handler)
         .with_state(state)
+}
+
+fn origin_allowed(origin: &str) -> bool {
+    origin == "tauri://localhost"
+        || origin.starts_with("http://tauri.localhost")
+        || origin.starts_with("https://tauri.localhost")
+        || origin.starts_with("http://localhost:")
+        || origin.starts_with("http://127.0.0.1:")
+}
+
+fn apply_cors_headers(resp: &mut Response, origin: &str) {
+    let headers = resp.headers_mut();
+    if let Ok(value) = header::HeaderValue::from_str(origin) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+    }
+    headers.insert(header::VARY, header::HeaderValue::from_static("Origin"));
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        header::HeaderValue::from_static("GET, POST, PUT, OPTIONS"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        header::HeaderValue::from_static("Authorization, Content-Type"),
+    );
+}
+
+async fn cors_middleware(req: Request, next: Next) -> Response {
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let allowed = origin_allowed(&origin);
+    if req.method() == Method::OPTIONS {
+        let mut resp = StatusCode::NO_CONTENT.into_response();
+        if allowed {
+            apply_cors_headers(&mut resp, &origin);
+        }
+        return resp;
+    }
+    let mut resp = next.run(req).await;
+    if allowed {
+        apply_cors_headers(&mut resp, &origin);
+    }
+    resp
 }
 
 async fn auth_middleware(req: Request, next: Next) -> Response {
@@ -100,6 +167,8 @@ async fn status(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
     let store = st.lock().map_err(internal)?;
     let routes = store.list_routes()?;
     let paths = store.list_paths()?;
+    let paused = store.is_paused()?;
+    let root = store.root.clone();
     let mut counts = serde_json::Map::new();
     for s in ["draft", "testing", "verified", "stale", "archived"] {
         counts.insert(
@@ -107,6 +176,8 @@ async fn status(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
             json!(routes.iter().filter(|r| r.status == s).count()),
         );
     }
+    let runtime = server_runtime();
+    let autostart = crate::startup::status(&root, crate::startup::AUTOSTART_PORT);
     Ok(Json(json!({
         "name": "SmartToken",
         "version": env!("CARGO_PKG_VERSION"),
@@ -114,7 +185,74 @@ async fn status(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
         "routes": routes.len(),
         "paths": paths.len(),
         "counts": counts,
+        "paused": paused,
+        "autostart": autostart,
+        "runtime": {
+            "server": "running",
+            "pid": std::process::id(),
+            "started_at": runtime.started_at,
+            "uptime_seconds": runtime.started.elapsed().as_secs(),
+            "transport": ["http", "mcp-http", "gui"],
+        },
     })))
+}
+
+async fn runtime_pause(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let store = st.lock().map_err(internal)?;
+    store.set_paused(true)?;
+    Ok(Json(json!({ "ok": true, "paused": true })))
+}
+
+async fn runtime_resume(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let store = st.lock().map_err(internal)?;
+    store.set_paused(false)?;
+    Ok(Json(json!({ "ok": true, "paused": false })))
+}
+
+fn shutdown_notify() -> &'static tokio::sync::Notify {
+    static NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
+    NOTIFY.get_or_init(tokio::sync::Notify::new)
+}
+
+fn schedule_shutdown() {
+    let notify = shutdown_notify();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        notify.notify_one();
+    });
+}
+
+/// Await this in `axum::serve(...).with_graceful_shutdown(...)`.
+pub async fn shutdown_signal() {
+    shutdown_notify().notified().await;
+}
+
+async fn runtime_stop() -> Json<Value> {
+    schedule_shutdown();
+    Json(json!({ "ok": true, "action": "stop" }))
+}
+
+async fn runtime_quit() -> Json<Value> {
+    schedule_shutdown();
+    Json(json!({ "ok": true, "action": "quit" }))
+}
+
+#[derive(Deserialize)]
+struct AutostartRequest {
+    enabled: bool,
+}
+
+async fn runtime_autostart(
+    State(st): State<AppState>,
+    Json(body): Json<AutostartRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let root = {
+        let store = st.lock().map_err(internal)?;
+        store.root.clone()
+    };
+    let status = crate::startup::set_enabled(body.enabled, &root, crate::startup::AUTOSTART_PORT)
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::to_value(status).map_err(internal)?))
 }
 
 #[derive(Deserialize)]

@@ -43,15 +43,20 @@ Agents and developers re-derive the same fixes, commands, and conventions across
 
 - **F1 Capture** — GUI form, markdown import, MCP `save_route`, CLI. New routes are `draft`.
 - **F2 Evidence gate** — `verify` requires non-empty evidence; otherwise rejected. Secrets rejected.
-- **F3 Recall** — filters (persona, scope, status), lexical + token similarity, score formula, progressive packing under `budget_tokens`, returns `tokens_used`.
+- **F3 Recall** — filters (persona, scope, status), hybrid FTS5 BM25 + bounded dense prefilter above 32 active routes (exact full-scan fallback otherwise), lexical + token similarity, batched outcome stats, score formula, progressive packing under `budget_tokens`, returns `tokens_used`.
 - **F4 Scoring** — `score = similarity × (ok+1)/(ok+fail+2) × exp(-days_since_success/90)` with status multiplier and pin boost. Computed at query time.
 - **F5 Board** — five columns; drag writes events; no content editing on board.
 - **F6 Detail/edit** — markdown body, fields, event history, feedback actions.
 - **F7 Compact** — deterministic estimate/apply: cluster verified routes by `task_type + stack`, canonical by outcomes, archive others with `merged_into`, create path. Stale drafts (>30 days) archived. Optional LLM compaction later, default off.
 - **F8 Memory Universe** — graph of routes, paths, `similar_to`, `derived_from`, `merged_into`.
 - **F9 Context meter** — recall and compact show token usage vs budget/model window.
-- **F10 MCP** — stdio tools: `recall_route`, `get_route`, `list_routes`, `save_route`, `report_outcome`, `compact_estimate`, `compact_apply`.
-- **F11 Setup/doctor** — per-repo init, MCP client guide, health checks.
+- **F10 MCP** — stdio/HTTP tools: `suggest_routes` (max 3 metadata-only suggestions, re-verified in store), `recall_route`, `get_route`, `list_routes`, `save_route`, `report_outcome`, `compact_estimate`, `compact_apply`.
+- **F11 Setup/doctor** — per-repo init, MCP client guide, non-overwriting hook installer with backups; read-only `doctor` reports integrity, routes/FTS/vector drift, DB size and telemetry prune hints.
+- **F12 Eval harness** — `smarttoken eval` reports precision@k, recall@k, MRR, pass@k, pass^k, latency p50/p95, tokens, evidence loss; `--gate` exits non-zero on ranked-quality regression; `--synthetic N` benchmarks a generated library; runs are stored in `eval_run`.
+- **F13 Hooks** — `session-start`, `session-end`, `pre-compact`, opt-in `user-prompt`; profiles `minimal|standard|strict`, `SMARTTOKEN_DISABLED_HOOKS`, fail-open timeout, dry-run.
+- **F14 Lifecycle & confidence** — deterministic decayed confidence 0.3-0.9 with injectable clock; evidence-gated `route promote`, reversible `route prune`, `route evolve`.
+- **F15 Portable vault** — `vault export/import` markdown+JSON bundle with SHA-256 manifest, secret/tamper/path/size checks, merge-only import (no hard delete).
+- **F16 Impact telemetry** — local `recall_log` (prefilter/top route/cache fields), daily p95 trend, eval history, retention prune, estimate-labeled savings/speedup.
 
 ## 6. Personas (initial 10)
 
@@ -86,7 +91,7 @@ Acceptance: tests for evidence gate, secret scanner, invalid event kinds, compac
 
 ## 10. Success metrics
 
-Measured by `smarttoken eval` (planned): recall precision@k on golden tasks, reuse success rate, recall tokens used, compaction compression ratio, zero evidence loss.
+Measured by `smarttoken eval` and `smarttoken impact`: recall precision@k/recall@k/MRR/pass@k/pass^k and p50/p95 latency on golden tasks, recall tokens used, local savings/latency telemetry, compaction compression ratio, zero evidence loss. Latency is machine-dependent and not gated; impact savings are local telemetry and read-time/speedup figures are labeled estimates.
 
 ## 11. Milestones
 
@@ -97,3 +102,4 @@ Measured by `smarttoken eval` (planned): recall precision@k on golden tasks, reu
 - **M4** Eval harness, hooks capture, HTTP MCP, auth token + CSP, optional LLM compaction. ✅
 - **M5** Proxy pre-routing. ✅ (`smarttoken proxy`, fail-open, 50ms budget)
 - **M6** `fastembed`/`sqlite-vec` embedding swap, Tauri shell (optional).
+- **M7** ECC pattern adaptation (v0.2.0): incremental rebuild, batched stats, hybrid FTS5 recall, eval harness 2.0 + gate, telemetry trend/eval history, hook profiles, `suggest_routes`, read-only doctor, confidence lifecycle, portable vault. ✅

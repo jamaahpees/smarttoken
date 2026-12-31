@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::model::{DailyImpact, ImpactReport, RecallLog};
 use crate::recall::{route_text, token_estimate};
 use crate::store::{Store, StoreError};
@@ -6,6 +8,8 @@ use crate::store::{Store, StoreError};
 /// Recall latency itself is measured; this constant is never presented as measured.
 pub const ASSUMED_TOKENS_PER_SEC: f64 = 1000.0;
 const RECENT_LIMIT: i64 = 24;
+const DAILY_LIMIT: usize = 30;
+const EVAL_HISTORY_LIMIT: usize = 10;
 
 fn safe_div(a: f64, b: f64) -> f64 {
     if b > 0.0 && b.is_finite() && a.is_finite() {
@@ -15,12 +19,32 @@ fn safe_div(a: f64, b: f64) -> f64 {
     }
 }
 
+/// Linear-interpolated-free nearest-rank percentile on an ascending slice.
+/// Shared by recall/impact telemetry and the eval harness latency metrics.
+pub fn percentile_f64(sorted: &[f64], pct: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let idx = ((pct / 100.0) * (sorted.len() - 1) as f64).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
+}
+
 fn percentile_ms(sorted: &[i64], pct: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
     }
     let idx = ((pct / 100.0) * (sorted.len() - 1) as f64).round() as usize;
     sorted[idx.min(sorted.len() - 1)] as f64 / 1000.0
+}
+
+#[derive(Default)]
+struct DayAgg {
+    recalls: usize,
+    tokens_used: usize,
+    baseline_tokens: usize,
+    tokens_saved: usize,
+    hits_sum: usize,
+    latencies: Vec<i64>,
 }
 
 impl Store {
@@ -39,15 +63,16 @@ impl Store {
             .map(|r| token_estimate(&route_text(r)))
             .sum();
 
-        let mut stmt = self
-            .conn
-            .prepare("SELECT tokens_used, baseline_tokens, hits, latency_us FROM recall_log")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT tokens_used, baseline_tokens, hits, latency_us, created_at FROM recall_log",
+        )?;
         let rows = stmt.query_map([], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
                 row.get::<_, i64>(2)?,
                 row.get::<_, i64>(3)?,
+                row.get::<_, String>(4)?,
             ))
         })?;
 
@@ -58,8 +83,9 @@ impl Store {
         let mut tokens_saved = 0usize;
         let mut hits_sum = 0usize;
         let mut latencies: Vec<i64> = vec![];
+        let mut by_day: BTreeMap<String, DayAgg> = BTreeMap::new();
         for row in rows {
-            let (used, base, hits, latency_us) = row?;
+            let (used, base, hits, latency_us, created_at) = row?;
             let used = used.max(0) as usize;
             let base = base.max(0) as usize;
             let hits = hits.max(0) as usize;
@@ -71,6 +97,16 @@ impl Store {
                 hit_recalls += 1;
                 baseline_tokens += base;
                 tokens_saved += base.saturating_sub(used);
+            }
+            let day = created_at.chars().take(10).collect::<String>();
+            let agg = by_day.entry(day).or_default();
+            agg.recalls += 1;
+            agg.hits_sum += hits;
+            agg.latencies.push(latency_us);
+            if hits > 0 {
+                agg.tokens_used += used;
+                agg.baseline_tokens += base;
+                agg.tokens_saved += base.saturating_sub(used);
             }
         }
         latencies.sort_unstable();
@@ -85,45 +121,43 @@ impl Store {
         let est_read_ms_saved = (est_read_ms_baseline - est_read_ms_recall).max(0.0);
         let est_speedup_x = safe_div(est_read_ms_baseline, est_read_ms_recall);
 
-        let mut daily = vec![];
-        {
-            let mut stmt = self.conn.prepare(
-                "SELECT substr(created_at,1,10) AS day,
-                        COUNT(*),
-                        COALESCE(SUM(CASE WHEN hits > 0 THEN tokens_used ELSE 0 END),0),
-                        COALESCE(SUM(CASE WHEN hits > 0 THEN baseline_tokens ELSE 0 END),0),
-                        COALESCE(SUM(CASE WHEN hits > 0 AND baseline_tokens > tokens_used
-                                          THEN baseline_tokens - tokens_used ELSE 0 END),0),
-                        COALESCE(AVG(latency_us),0),
-                        COALESCE(AVG(hits),0)
-                 FROM recall_log
-                 GROUP BY day
-                 ORDER BY day",
-            )?;
-            let rows = stmt.query_map([], |row| {
-                Ok(DailyImpact {
-                    day: row.get(0)?,
-                    recalls: row.get::<_, i64>(1)?.max(0) as usize,
-                    tokens_used: row.get::<_, i64>(2)?.max(0) as usize,
-                    baseline_tokens: row.get::<_, i64>(3)?.max(0) as usize,
-                    tokens_saved: row.get::<_, i64>(4)?.max(0) as usize,
-                    avg_latency_ms: row.get::<_, f64>(5)? / 1000.0,
-                    avg_hits: row.get(6)?,
-                })
-            })?;
-            for row in rows {
-                daily.push(row?);
-            }
+        let mut daily: Vec<DailyImpact> = by_day
+            .into_iter()
+            .map(|(day, mut agg)| {
+                agg.latencies.sort_unstable();
+                let avg_us = if agg.latencies.is_empty() {
+                    0.0
+                } else {
+                    agg.latencies.iter().map(|v| *v as f64).sum::<f64>()
+                        / agg.latencies.len() as f64
+                };
+                let p95_ms = percentile_ms(&agg.latencies, 95.0);
+                DailyImpact {
+                    day,
+                    recalls: agg.recalls,
+                    tokens_used: agg.tokens_used,
+                    baseline_tokens: agg.baseline_tokens,
+                    tokens_saved: agg.tokens_saved,
+                    avg_latency_ms: avg_us / 1000.0,
+                    p95_latency_ms: p95_ms,
+                    avg_hits: safe_div(agg.hits_sum as f64, agg.recalls as f64),
+                }
+            })
+            .collect();
+        if daily.len() > DAILY_LIMIT {
+            daily = daily.split_off(daily.len() - DAILY_LIMIT);
         }
 
         let mut recent = vec![];
         {
             let mut stmt = self.conn.prepare(
                 "SELECT id, query, persona, tokens_used, budget_tokens, hits, candidates,
-                        baseline_tokens, latency_us, created_at
+                        baseline_tokens, latency_us, prefilter_candidates, top_route, cache_hit,
+                        created_at
                  FROM (
                    SELECT id, query, persona, tokens_used, budget_tokens, hits, candidates,
-                          baseline_tokens, latency_us, created_at
+                          baseline_tokens, latency_us, prefilter_candidates, top_route, cache_hit,
+                          created_at
                    FROM recall_log ORDER BY id DESC LIMIT ?1
                  )
                  ORDER BY id ASC",
@@ -139,13 +173,18 @@ impl Store {
                     candidates: row.get::<_, i64>(6)?.max(0) as usize,
                     baseline_tokens: row.get::<_, i64>(7)?.max(0) as usize,
                     latency_us: row.get(8)?,
-                    created_at: row.get(9)?,
+                    prefilter_candidates: row.get::<_, Option<i64>>(9)?.map(|v| v.max(0) as usize),
+                    top_route: row.get(10)?,
+                    cache_hit: row.get::<_, i64>(11)? != 0,
+                    created_at: row.get(12)?,
                 })
             })?;
             for row in rows {
                 recent.push(row?);
             }
         }
+
+        let eval_history = self.eval_history(EVAL_HISTORY_LIMIT)?;
 
         Ok(ImpactReport {
             routes: routes.len(),
@@ -173,6 +212,7 @@ impl Store {
             assumed_tokens_per_sec: ASSUMED_TOKENS_PER_SEC as u32,
             daily,
             recent,
+            eval_history,
         })
     }
 }

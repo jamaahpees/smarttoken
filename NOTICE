@@ -10,7 +10,13 @@ Design patterns adapted (no code copied) from:
 - omni-graph (https://github.com/Rekabytes-Enterprise/omni-graph) — MIT License.
   Concepts: typed local memory records (fix/lesson/decision), graph explorer, explicit
   scopes (global/project/task).
-- mindsift (https://github.com/mindsift-app/mindsift) — AGPL-3.0.
+- mindsift (https://github.com/mindsift-app/mindsift) - AGPL-3.0.
   UX patterns only (Kanban board, single binary + SQLite). No code copied.
+- ECC (https://github.com/affaan-m/ECC) - MIT License.
+  Concepts adapted with a clean-room Rust reimplementation (no code copied):
+  content-hash incremental cache, hybrid BM25/dense retrieval with bounded
+  candidates, eval harness metrics (pass@k / pass^k) and regression gates,
+  confidence-based route lifecycle, hook profiles/disabled lists/dry-run,
+  bounded doctor diagnostics, and portable memory bundles.
 
 No AGPL-licensed code is included in this repository.
