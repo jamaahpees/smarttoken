@@ -24,9 +24,13 @@ crates/app/src/
   seed.rs                   10 sample routes for first-run demo
   startup.rs                optional start-on-login launcher (Windows Startup .vbs / XDG autostart)
 web/                        React + Vite GUI (Board, Impact trend/eval history, Routes, Recall, Compact, Universe)
-desktop/                    Optional Tauri v2 shell (excluded from cargo workspace)
+desktop/                    Tauri v2 desktop shell + NSIS installer script (excluded from cargo workspace)
+  scripts/build-installer.ps1   web + engine + Tauri build -> desktop/installers/SmartToken_<ver>_x64-setup.exe
+  src-tauri/icons/          complete platform icons (Windows/macOS/Linux/iOS/Android)
 evals/golden.json           golden evaluation set (10 cases)
 evals/baseline.json         stored golden baseline for `eval --gate`
+assets/brand/icons/         complete brand icon sizes + multi-size icon.ico/icon.icns
+scripts/generate_icons.py   regenerate brand/web icon sizes from 1024px source
 starter/                    starter pack copied into new repos
 docs/                       PRD, techstack, guide, Context7, glossary, ADR, threat model
 .smarttoken/                this repo's own route memory (created by `smarttoken init`)

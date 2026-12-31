@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use axum::extract::{Path as AxPath, Query, Request, State};
-use axum::http::{header, StatusCode, Uri};
+use axum::http::{header, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -73,8 +73,55 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/v1", api)
         .route("/mcp", post(mcp_http))
         .layer(middleware::from_fn(auth_middleware))
+        .layer(middleware::from_fn(cors_middleware))
         .fallback(static_handler)
         .with_state(state)
+}
+
+fn origin_allowed(origin: &str) -> bool {
+    origin == "tauri://localhost"
+        || origin.starts_with("http://tauri.localhost")
+        || origin.starts_with("https://tauri.localhost")
+        || origin.starts_with("http://localhost:")
+        || origin.starts_with("http://127.0.0.1:")
+}
+
+fn apply_cors_headers(resp: &mut Response, origin: &str) {
+    let headers = resp.headers_mut();
+    if let Ok(value) = header::HeaderValue::from_str(origin) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+    }
+    headers.insert(header::VARY, header::HeaderValue::from_static("Origin"));
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        header::HeaderValue::from_static("GET, POST, PUT, OPTIONS"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        header::HeaderValue::from_static("Authorization, Content-Type"),
+    );
+}
+
+async fn cors_middleware(req: Request, next: Next) -> Response {
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let allowed = origin_allowed(&origin);
+    if req.method() == Method::OPTIONS {
+        let mut resp = StatusCode::NO_CONTENT.into_response();
+        if allowed {
+            apply_cors_headers(&mut resp, &origin);
+        }
+        return resp;
+    }
+    let mut resp = next.run(req).await;
+    if allowed {
+        apply_cors_headers(&mut resp, &origin);
+    }
+    resp
 }
 
 async fn auth_middleware(req: Request, next: Next) -> Response {

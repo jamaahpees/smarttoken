@@ -27,6 +27,8 @@ SmartToken does not train models and does not call an LLM. It stores what actual
 - **Guides & Documentation tab** — in-app technical integration guides (MCP, hooks/profiles, CLI, vault, coexistence), an interactive workflow visualizer for the coding loop, hook lifecycle, eval/impact loop, and portable vault safety flow, plus a runtime status panel (API server live/pid/uptime, web vs Tauri desktop shell, CLI process checks).
 - **Runtime status & controls** — header `API live/paused/offline` badge with 15s heartbeat; `GET /api/v1/status` includes `runtime.server`, `pid`, `started_at`, `uptime_seconds`, transport list, `paused` and `autostart`. Guides tab can Pause/Resume automation (hooks/proxy/MCP retrieval skip while paused; manual CLI recall still works), Stop server, Quit app, and Enable/Disable start-on-login (default off; Windows Startup `.vbs` hidden launcher, removable). CLI: `smarttoken runtime status|pause|resume|stop|quit`, `smarttoken startup status|enable|disable`.
 - **Single binary** — Rust core + embedded HTTP API + local web GUI.
+- **Desktop app installer (v0.2.0)** — Tauri v2 shell in `desktop/` with a versioned NSIS installer (`desktop/installers/SmartToken_0.2.0_x64-setup.exe`) that bundles the engine as a hidden sidecar, starts it on `127.0.0.1:4317` (or reuses a running server), stops it on quit, and ships a complete icon set.
+- **Complete icon assets** — full platform icon set (`desktop/src-tauri/icons/`: Windows `.ico` + Store logos, macOS `.icns`, Linux PNGs, iOS AppIcon, Android mipmaps) and brand/web sizes (`assets/brand/icons/`, `web/public/favicon*`), reproducible with `scripts/generate_icons.py` and `npx tauri icon`.
 
 ## Quickstart
 
@@ -123,11 +125,13 @@ Details: [docs/integrations/acs.md](docs/integrations/acs.md), [ADR 0002](docs/a
 
 Similarity uses deterministic hashed embeddings + lexical overlap. `fastembed` was evaluated but its ONNX runtime has no prebuilt binary for this environment's `x86_64-pc-windows-gnullvm` toolchain; `embed_text()` in `crates/core/src/embedding.rs` is the single swap point for an ONNX/Model2Vec model later.
 
-An optional Tauri v2 shell lives in `desktop/` (not required; the web GUI is fully functional).
+Optional Tauri v2 shell lives in `desktop/` (the web GUI is fully functional without it). Build a versioned Windows installer with `cd desktop && npm install && npm run build:installer`; output goes to `desktop/installers/SmartToken_<version>_x64-setup.exe` and the shell spawns/stops the bundled engine automatically (see `desktop/README.md`).
 
 ## Brand assets
 
 Logo, empty-state illustrations, and the social preview were generated with the NanoBanana image MCP (`nb/nanobanana-pro` / `nb/nanobanana-flash`). Sources and provenance: `assets/generated/`, `assets/brand/manifest.json`. Assets are static; there is no runtime image generation.
+
+Complete app icon sets are derived from the 1024px source: `assets/brand/icons/` (PNG 16-1024 + multi-size `.ico` + `.icns`), `web/public/favicon*` + `apple-touch-icon.png`, and `desktop/src-tauri/icons/` (Windows `.ico`/Store logos, macOS `.icns`, Linux PNG, iOS AppIcon, Android mipmaps). Regenerate brand/web sizes with `python scripts/generate_icons.py` and platform icons with `cd desktop && npx tauri icon ../assets/generated/smarttoken_app-icon_20261230-140342_01.png`.
 
 ## License
 

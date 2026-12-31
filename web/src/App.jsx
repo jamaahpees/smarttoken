@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Drawer, EmptyState, EvidenceDialog, Icon, Modal, Pill } from './ui.jsx'
 
-const API = '/api/v1'
+const IS_TAURI_SHELL =
+  typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__)
+const API = IS_TAURI_SHELL ? 'http://127.0.0.1:4317/api/v1' : '/api/v1'
 const COLUMNS = ['draft', 'testing', 'verified', 'stale', 'archived']
 const PERSONAS = ['coder', 'debugger', 'reviewer', 'planner', 'architect', 'tester', 'refactorer', 'migrator', 'ops', 'security']
 const COLORS = { draft: '#94a3b8', testing: '#fbbf24', verified: '#34d399', stale: '#f87171', archived: '#64748b', path: '#a78bfa' }
