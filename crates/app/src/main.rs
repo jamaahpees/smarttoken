@@ -80,7 +80,11 @@ updated_at: ""
 "#;
 
 fn repo_root(args: &mut Vec<String>) -> PathBuf {
-    let mut root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut root = std::env::var("SMARTTOKEN_ROOT")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     if let Some(pos) = args.iter().position(|a| a == "--root") {
         if pos + 1 < args.len() {
             root = PathBuf::from(args[pos + 1].clone());

@@ -28,6 +28,11 @@ All notable changes to this project are documented here. Format based on Keep a 
 - `Route` carries persisted `confidence` (default 0.5 for older routes); `route_events` record updates refresh confidence deterministically.
 - `setup` hooks snippet includes `PreCompact`; generated hook docs describe profiles, disabled list, timeout, and dry-run.
 
+### Fixed
+
+- CLI/MCP `SMARTTOKEN_ROOT` environment variable is now honored by `repo_root` (previously documented but ignored, so MCP clients relying on env root could read the wrong workspace); `--root` still overrides it.
+- OpenCode anchor strengthened: global `opencode.jsonc` mcp.servers now includes local `smarttoken` (`target/release/smarttoken.exe mcp`, `SMARTTOKEN_ROOT=D:\coding\SmartToken`) with backup; verified MCP `save_route`/`report_outcome`/`suggest_routes` work and added 3 verified routes to the live dashboard.
+
 ### Notes
 
 - Benchmark/impact savings figures are local telemetry; the one-click benchmark runs synthetic recall calls, not real agent traffic. Read-time/speedup values remain labeled estimates (1,000 tokens/s assumption). Eval latency is machine-dependent and not part of the regression gate.
