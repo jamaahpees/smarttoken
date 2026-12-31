@@ -28,6 +28,10 @@ All notable changes to this project are documented here. Format based on Keep a 
 - `Route` carries persisted `confidence` (default 0.5 for older routes); `route_events` record updates refresh confidence deterministically.
 - `setup` hooks snippet includes `PreCompact`; generated hook docs describe profiles, disabled list, timeout, and dry-run.
 
+### Added
+
+- Global OpenCode enforcer plugin (`integrations/opencode/smarttoken-enforcer/`, deployed to `~/.config/opencode/plugins/smarttoken/`): on every prompt when SmartToken is ON, recalls via local API and injects an enforcement system context requiring SmartToken tools + evidence-backed outcomes; fail-open no-op when paused/offline; unit tests included. OpenCode global config plugin list updated with backup.
+
 ### Fixed
 
 - CLI/MCP `SMARTTOKEN_ROOT` environment variable is now honored by `repo_root` (previously documented but ignored, so MCP clients relying on env root could read the wrong workspace); `--root` still overrides it.
