@@ -30,7 +30,8 @@ All notable changes to this project are documented here. Format based on Keep a 
 
 ### Added
 
-- Global OpenCode enforcer plugin (`integrations/opencode/smarttoken-enforcer/`, deployed to `~/.config/opencode/plugins/smarttoken/`): on every prompt when SmartToken is ON, recalls via local API and injects an enforcement system context requiring SmartToken tools + evidence-backed outcomes; fail-open no-op when paused/offline; unit tests included. OpenCode global config plugin list updated with backup.
+- Global OpenCode enforcer plugin (`integrations/opencode/smarttoken-enforcer/`, deployed to `~/.config/opencode/plugins/smarttoken/`): on every prompt when SmartToken is ON, recalls via local API and injects an enforcement system context requiring SmartToken tools + evidence-backed outcomes; fail-open no-op when paused/offline; unit tests included. OpenCode global config plugin list updated with backup. Applies to OpenCode CLI, TUI and Desktop via the shared server plugin host.
+- Global all-CLI enforcement: hook commands accept `--stdin` JSON payloads (Claude/Antigravity/Codex hook stdin), `--profile` override, and `--enforce` output; deployed merge-only with backups to Claude Code global hooks (SessionStart, UserPromptSubmit, PreCompact) + global MCP `~/.claude.json`, Codex `~/.codex/config.toml` MCP + `~/.codex/AGENTS.md`, and SmartToken rule blocks in `~/.gemini/GEMINI.md` and `~/.claude/CLAUDE.md`; Antigravity/Hermes MCP already present via ACS. SmartToken desktop shell uses the same bundled engine and live API.
 
 ### Fixed
 

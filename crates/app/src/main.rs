@@ -238,6 +238,60 @@ fn hook_dry_run_plan(hook: &str, rest: &[String]) -> String {
     }
 }
 
+fn hook_stdin_field(value: &serde_json::Value, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(text) = value.get(*key).and_then(|v| v.as_str()) {
+            if !text.trim().is_empty() {
+                return Some(text.chars().take(2000).collect());
+            }
+        }
+    }
+    None
+}
+
+/// Merge hook payload (Claude/Antigravity/Codex hook stdin JSON) into CLI
+/// args without overriding explicit flags. `--stdin` is a no-op when no
+/// stdin payload was supplied.
+fn augment_hook_args(
+    hook: &str,
+    rest: &[String],
+    stdin_payload: Option<&serde_json::Value>,
+) -> Vec<String> {
+    let mut out = rest.to_vec();
+    if out.iter().any(|a| a == "--prompt" || a == "--task") {
+        return out;
+    }
+    let Some(value) = stdin_payload else {
+        return out;
+    };
+    let keys: &[&str] = if hook == "user-prompt" {
+        &["prompt", "task", "message", "cwd"]
+    } else {
+        &["task", "prompt", "cwd"]
+    };
+    if let Some(text) = hook_stdin_field(value, keys) {
+        if hook == "user-prompt" {
+            out.push("--prompt".into());
+        } else {
+            out.push("--task".into());
+        }
+        out.push(text);
+    }
+    out
+}
+
+fn read_hook_stdin(rest: &[String]) -> Option<serde_json::Value> {
+    if !rest.iter().any(|a| a == "--stdin") {
+        return None;
+    }
+    let mut buf = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf).ok()?;
+    if buf.trim().is_empty() {
+        return None;
+    }
+    serde_json::from_str(&buf).ok()
+}
+
 fn execute_hook(root: &Path, hook: &str, rest: &[String]) -> Result<String, String> {
     let store = Store::open(root).map_err(|e| e.to_string())?;
     if store.is_paused().map_err(|e| e.to_string())? {
@@ -355,6 +409,7 @@ fn execute_hook(root: &Path, hook: &str, rest: &[String]) -> Result<String, Stri
                 )
                 .map_err(|e| e.to_string());
             }
+            let enforce = rest.iter().any(|a| a == "--enforce");
             let mut lines = vec![];
             for h in res.hits.iter().take(3) {
                 lines.push(format!(
@@ -364,10 +419,17 @@ fn execute_hook(root: &Path, hook: &str, rest: &[String]) -> Result<String, Stri
                     h.route.id
                 ));
             }
-            Ok(format!(
-                "SmartToken suggestions (advisory):\n{}",
-                lines.join("\n")
-            ))
+            if enforce {
+                Ok(format!(
+                    "SmartToken enforcement (ON): use `suggest_routes`/`recall_route` before coding and `report_outcome` with evidence after verification.\nSmartToken suggestions:\n{}",
+                    lines.join("\n")
+                ))
+            } else {
+                Ok(format!(
+                    "SmartToken suggestions (advisory):\n{}",
+                    lines.join("\n")
+                ))
+            }
         }
         "session-end" => {
             let payload: RouteDraft = if let Some(f) = flag(rest, "--file") {
@@ -1079,7 +1141,11 @@ async fn main() {
                     eprintln!("unknown hook: {hook}");
                     return Ok(());
                 }
-                let profile = HookProfile::from_env();
+                let profile = flag(&rest, "--profile")
+                    .and_then(|p| HookProfile::parse(&p))
+                    .unwrap_or_else(HookProfile::from_env);
+                let stdin_payload = read_hook_stdin(&rest);
+                let rest = augment_hook_args(&hook, &rest, stdin_payload.as_ref());
                 let disabled = disabled_hooks_from_env();
                 let dry_run = rest.iter().any(|a| a == "--dry-run");
                 match hook_gate(&hook, profile, &disabled) {
@@ -1397,6 +1463,25 @@ mod tests {
                 })
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn stdin_hook_payload_augments_args_without_overriding_flags() {
+        let payload = serde_json::json!({ "prompt": "fix cors preflight", "cwd": "D:\\repo" });
+        let args = vec!["--profile".to_string(), "strict".to_string()];
+        let out = augment_hook_args("user-prompt", &args, Some(&payload));
+        assert!(out
+            .windows(2)
+            .any(|w| w[0] == "--prompt" && w[1] == "fix cors preflight"));
+        let explicit = vec!["--prompt".to_string(), "explicit".to_string()];
+        let kept = augment_hook_args("user-prompt", &explicit, Some(&payload));
+        assert_eq!(kept, explicit);
+        let task_payload = serde_json::json!({ "cwd": "D:\\repo" });
+        let ses = augment_hook_args("session-start", &[], Some(&task_payload));
+        assert!(ses
+            .windows(2)
+            .any(|w| w[0] == "--task" && w[1] == "D:\\repo"));
+        assert_eq!(augment_hook_args("user-prompt", &args, None), args);
     }
 
     #[test]
